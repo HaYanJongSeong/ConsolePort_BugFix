@@ -96,7 +96,8 @@ local function resetGlobals(opts)
 	_G.CPEQClearButton = opts.clearButton
 	_G.CPEQDB = opts.cpeqdb
 	_G.InCombatLockdown = function() return opts.inCombat == true end
-	if opts.sv then _G.CPBugFixDB = opts.sv end
+	-- opts.sv is NOT installed here: see loadMod, which loads it after the
+	-- file scope ran (that is the client's SavedVariables load order).
 end
 
 local function loadMod(opts)
@@ -122,7 +123,12 @@ local function loadMod(opts)
 		return f
 	end
 	local chunk = assert(loadfile('ConsolePort_BugFix.lua'))
+	-- SavedVariables load-sequence simulation: the client runs this file's
+	-- scope FIRST (no saved data exists yet), loads the SavedVariables file
+	-- SECOND -- which replaces our fresh table with the parsed one, exactly
+	-- like a real orphan-table bug -- and fires ADDON_LOADED THIRD.
 	chunk()
+	if opts.sv then _G.CPBugFixDB = opts.sv end
 	local M = _G.CPBugFix
 	local T = { frames = frames, scripts = scripts, M = M, prints = prints }
 	function T.out() return table.concat(prints, '\n') end
@@ -133,6 +139,12 @@ local function loadMod(opts)
 	end
 	function T.update(dt) return scripts.OnUpdate(frames[1], dt) end
 	function T.cmd(msg) return _G.SlashCmdList.CPBUGFIX(msg) end
+	-- With a seed the harness stops right after the loader step: those
+	-- scenarios drive the ADDON_LOADED sequence themselves (they assert both
+	-- the un-adopted seed and the adopted table). Without a seed the addon's
+	-- own ADDON_LOADED is dispatched here, so loadMod returns a fully
+	-- initialized addon -- the same state a fresh install ends up in.
+	if not opts.sv then T.fire('ADDON_LOADED', 'ConsolePort_BugFix') end
 	return T, M
 end
 
@@ -846,6 +858,58 @@ do
 	T.cmd('status')
 	check((T.prints[1] or ''):find('version=' .. tostring(M.Version), 1, true) ~= nil,
 		'M: /cpbugfix status first line carries version=' .. tostring(M.Version))
+end
+
+--------------------------------------------------------------------------------
+-- N: SavedVariables load-sequence simulation (orphan-table regression) --------
+-- Real order: file scope runs (fresh empty table published as the global),
+-- then the client loads CPBugFixDB.lua -- which REPLACES _G.CPBugFixDB with
+-- the parsed table, i.e. the orphan situation -- then ADDON_LOADED fires.
+-- The addon must adopt the parsed values into its own table and point the
+-- global back at that table, so what it writes is what gets saved.
+--------------------------------------------------------------------------------
+do
+	local seed = {
+		queue = { '/cpbugfix state', '/cpbugfix key PAD4' },
+		errors = { { at = 1, msg = 'from the previous session' } },
+		queueLog = { { at = 1, cmd = 'old1', ok = true } },
+		rpc = { id = 'n1', cmd = '/cpbugfix state' },
+		diag = { at = 1, marker = 'stale snapshot' },
+		keepMe = 'inherited',
+	}
+	local T, M = loadMod({ sv = seed })
+	check(rawget(_G, 'CPBugFixDB') == seed,
+		'N: the loader replaced the global with the parsed file table')
+
+	T.fire('ADDON_LOADED', 'SomeOtherAddon')
+	check(rawget(_G, 'CPBugFixDB') == seed and rawget(_G, 'CPBugFixDB').keepMe
+		== 'inherited', 'N: a foreign ADDON_LOADED adopts nothing')
+
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local g = rawget(_G, 'CPBugFixDB')
+	check(g ~= seed, 'N: the global is our table, not the parsed file table')
+	check(type(g) == 'table' and g.diag == M.GetDiag(),
+		'N: _G.CPBugFixDB is the very table the addon writes to (db == global)')
+	check(g.keepMe == 'inherited', 'N: saved values are merged into db')
+	check(type(g.errors) == 'table' and #g.errors == 1
+		and g.errors[1].msg == 'from the previous session',
+		'N: saved errors survive the adoption')
+	check(type(g.queue) == 'table' and #g.queue == 0,
+		'N: the saved queue was inherited, then run and emptied')
+	check(type(g.queueLog) == 'table' and #g.queueLog == 3,
+		'N: the queue pass is logged in the adopted table')
+	check(g.rpcResult ~= nil and g.rpcResult.id == 'n1',
+		'N: the saved rpc request was adopted and processed')
+	check(type(g.diag) == 'table' and type(g.diag.session) == 'string'
+		and g.diag.beats == 0 and g.diag.at == 100,
+		'N: normalization after the merge rebuilds the live snapshot')
+	check(g.diag.marker == nil, 'N: the stale snapshot is replaced, not merged')
+
+	-- Proof the addon writes into the global table: a heartbeat lands there.
+	local before = g.diag.beats or 0
+	T.update(2.5)
+	check((g.diag.beats or 0) > before,
+		'N: heartbeat writes reach _G.CPBugFixDB (no orphan table)')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

@@ -3,6 +3,7 @@
 ## 0.1.6 - 2026-11-29
 
 - Expose `CPBugFix.Version` explicitly (`_G.CPBugFix.Version`) and print `version=` on the first line of `/cpbugfix status`; a test asserts the toc `## Version` equals `M.Version`.
+- Adopt `CPBugFixDB` in the addon's own `ADDON_LOADED` instead of at file scope (orphan-table bug): the client loads the SavedVariables after the file ran, so the file-scope table was never the one on disk; values are merged into our table, the global is restored to it, and normalization runs after the merge.
 
 ## 0.1.5 - 2026-11-29
 

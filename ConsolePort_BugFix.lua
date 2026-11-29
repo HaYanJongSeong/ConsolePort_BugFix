@@ -56,15 +56,33 @@ local BINDINGS = {
 local UNITS = { 'target', 'softenemy', 'softfriend', 'softinteract', 'mouseover' }
 
 -- db is OUR OWN SavedVariables. Never a ConsolePort db.
-local db = rawget(_G, 'CPBugFixDB')
-if type(db) ~= 'table' then
-	db = {}
+--
+-- LOAD ORDER (the reason for the split below): the client runs this file's
+-- scope FIRST, loads CPBugFixDB from disk SECOND and fires ADDON_LOADED THIRD.
+-- So _G.CPBugFixDB is still empty right here. Publishing our empty table now
+-- and adopting the parsed file table later is what adoptSaved() does: reading
+-- the SavedVariables at file scope used to leave every write in an orphan
+-- table that nothing ever saved back to disk.
+local db = {}
+_G.CPBugFixDB = db
+
+-- Merge the client-loaded SavedVariables into OUR table, then put our table
+-- back as the global so the client saves the table this addon writes to.
+-- `db` is never reassigned: every function below closes over it. The
+-- normalization runs AFTER the merge so a stale saved value cannot survive it.
+local function adoptSaved()
+	local saved = rawget(_G, 'CPBugFixDB')
+	if type(saved) == 'table' and saved ~= db then
+		for k, v in pairs(saved) do
+			if db[k] == nil then db[k] = v end
+		end
+	end
 	_G.CPBugFixDB = db
+	if type(db.diag) ~= 'table' then db.diag = {} end
+	if type(db.errors) ~= 'table' then db.errors = {} end
+	if type(db.queue) ~= 'table' then db.queue = {} end
+	if type(db.queueLog) ~= 'table' then db.queueLog = {} end
 end
-if type(db.diag) ~= 'table' then db.diag = {} end
-if type(db.errors) ~= 'table' then db.errors = {} end
-if type(db.queue) ~= 'table' then db.queue = {} end
-if type(db.queueLog) ~= 'table' then db.queueLog = {} end
 
 local function now()
 	local f = rawget(_G, 'time')
@@ -922,6 +940,10 @@ local firstWorld = true
 local function handleEvent(_, event, arg1)
 	if event == 'ADDON_LOADED' then
 		if arg1 == 'ConsolePort_BugFix' then
+			-- By now the client has loaded CPBugFixDB from disk: adopt those
+			-- values into OUR table and point the global back at it BEFORE any
+			-- record / queue / rpc work runs on top of them.
+			adoptSaved()
 			record(true)
 			queueRun()
 			rpcRun()
