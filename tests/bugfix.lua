@@ -96,6 +96,14 @@ local function resetGlobals(opts)
 	_G.CPEQClearButton = opts.clearButton
 	_G.CPEQDB = opts.cpeqdb
 	_G.InCombatLockdown = function() return opts.inCombat == true end
+	-- 0.1.7 event registration guard (C_EventUtils.IsEventValid).
+	if opts.invalidEvents then
+		_G.C_EventUtils = {
+			IsEventValid = function(e) return opts.invalidEvents[e] ~= true end,
+		}
+	else
+		_G.C_EventUtils = nil
+	end
 	-- opts.sv is NOT installed here: see loadMod, which loads it after the
 	-- file scope ran (that is the client's SavedVariables load order).
 end
@@ -117,7 +125,12 @@ local function loadMod(opts)
 	local scripts = {}
 	_G.CreateFrame = function(kind, name)
 		local f = { kind = kind, name = name, events = {}, scripts = {} }
-		function f:RegisterEvent(e) self.events[e] = true end
+		function f:RegisterEvent(e)
+			if opts.eventThrow and opts.eventThrow[e] then
+				error('RegisterEvent rejected ' .. tostring(e))
+			end
+			self.events[e] = true
+		end
 		function f:SetScript(s, fn) scripts[s] = fn; self.scripts[s] = fn end
 		frames[#frames + 1] = f
 		return f
@@ -166,7 +179,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.6', 'A: module loaded, version 0.1.6')
+	check(M ~= nil and M.Version == '0.1.7', 'A: module loaded, version 0.1.7')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -178,7 +191,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.6', 'A: diag.version is 0.1.6')
+	check(d.version == '0.1.7', 'A: diag.version is 0.1.7')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -586,7 +599,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.6', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.7', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -627,7 +640,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.6', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.7', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -730,7 +743,8 @@ do
 	check(#_G.CPBugFixDB.queueLog == 20, 'K: queueLog is capped at 20')
 	check(_G.CPBugFixDB.queueLog[1].cmd == 'old13',
 		'K: the oldest log entries are dropped first')
-	check(#T2.prints == 50, 'K: at most 10 queued commands are executed')
+	-- 0.1.7: status is 6 lines now (eventsSkipped was added), 10 x 6 = 60.
+	check(#T2.prints == 60, 'K: at most 10 queued commands are executed')
 	check(#_G.CPBugFixDB.queue == 0, 'K: an oversized queue is emptied too')
 end
 
@@ -849,7 +863,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.6', 'M: code version is 0.1.6')
+	check(M ~= nil and M.Version == '0.1.7', 'M: code version is 0.1.7')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -911,6 +925,52 @@ do
 	check((g.diag.beats or 0) > before,
 		'N: heartbeat writes reach _G.CPBugFixDB (no orphan table)')
 end
+
+--------------------------------------------------------------------------------
+-- O: 0.1.7 -- event registration guard ----------------------------------------
+-- An event this client does not know (or refuses to register) must cost
+-- exactly that event: file scope completes and the addon still initializes.
+--------------------------------------------------------------------------------
+do
+	-- O1: C_EventUtils.IsEventValid returns false for one event.
+	local T, M = loadMod({
+		loaded = { ConsolePort_BugFix = true },
+		invalidEvents = { PLAYER_LOGIN = true },
+	})
+	check(M ~= nil and M.Version == '0.1.7',
+		'O1: file scope completed despite a rejected event (version 0.1.7)')
+	local f = T.frames[1]
+	check(f.events.PLAYER_LOGIN == nil,
+		'O1: the event IsEventValid rejects is not registered')
+	check(f.events.ADDON_LOADED == true and f.events.PLAYER_ENTERING_WORLD == true,
+		'O1: the remaining events are registered')
+	check(f.scripts.OnEvent ~= nil and f.scripts.OnUpdate ~= nil,
+		'O1: event and poll scripts are still installed')
+	check(type(_G.CPBugFixDB) == 'table' and type(_G.CPBugFixDB.diag) == 'table',
+		'O1: load still produced CPBugFixDB with a snapshot')
+	T.clearPrints(); T.cmd('status')
+	check(T.out():find('eventsSkipped=1', 1, true) ~= nil,
+		'O1: /cpbugfix status exposes eventsSkipped=1')
+
+	-- O2: RegisterEvent itself throws for one event (pcall failure).
+	local T2, M2 = loadMod({
+		loaded = { ConsolePort_BugFix = true },
+		eventThrow = { PLAYER_ENTERING_WORLD = true },
+	})
+	check(M2 ~= nil and M2.Version == '0.1.7',
+		'O2: file scope completed despite a throwing RegisterEvent')
+	local f2 = T2.frames[1]
+	check(f2.events.PLAYER_ENTERING_WORLD == nil,
+		'O2: the event RegisterEvent throws on is not registered')
+	check(f2.events.ADDON_LOADED == true and f2.events.PLAYER_LOGIN == true,
+		'O2: the remaining events are registered')
+	check(type(_G.CPBugFixDB) == 'table' and _G.CPBugFixDB.diag ~= nil,
+		'O2: load still produced CPBugFixDB with a snapshot')
+	T2.clearPrints(); T2.cmd('status')
+	check(T2.out():find('eventsSkipped=1', 1, true) ~= nil,
+		'O2: /cpbugfix status exposes eventsSkipped=1')
+end
+
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))
 if failed > 0 then os.exit(1) end

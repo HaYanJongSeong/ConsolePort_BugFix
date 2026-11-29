@@ -25,7 +25,12 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.6'
+M.Version = '0.1.7'
+
+-- 0.1.7: events the registration guard had to skip. Counted by
+-- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
+-- `eventsSkipped=<n>` on one line of /cpbugfix status.
+local eventsSkipped = 0
 
 local MAX_ERRORS = 5
 local HEARTBEAT_SECONDS = 2
@@ -547,7 +552,10 @@ local USAGE = 'CPBugFix: /cpbugfix state | key | macro | cpeq | click | rpc | st
 local function statusLines()
 	local d = db.diag
 	if type(d) ~= 'table' or d.at == nil then
-		return { ('CPBugFix: version=%s no snapshot yet (recording starts at login)'):format(M.Version) }
+		return {
+			('CPBugFix: version=%s no snapshot yet (recording starts at login)'):format(M.Version),
+			('CPBugFix: eventsSkipped=%d'):format(eventsSkipped),
+		}
 	end
 	local h = type(d.hover) == 'table' and d.hover or {}
 	local b = type(d.bindings) == 'table' and d.bindings or {}
@@ -563,6 +571,7 @@ local function statusLines()
 			tostring(u.target), tostring(u.targetHostile), tostring(u.softenemy),
 			tostring(u.softfriend), tostring(u.softinteract), tostring(u.mouseover)),
 		'CPBugFix: hover=' .. oneline(h.frame) .. ' tooltip=' .. oneline(h.tooltip),
+		('CPBugFix: eventsSkipped=%d'):format(eventsSkipped),
 	}
 end
 
@@ -963,13 +972,59 @@ local function handleEvent(_, event, arg1)
 	end
 end
 
+-- 0.1.7 -- EVENT REGISTRATION GUARD ---------------------------------------
+-- Same pattern as ConsolePort_SoftTip's EventValid/RegisterEventSafe, copied
+-- into this file on purpose (these addons share no module).
+--
+-- Registration runs at FILE SCOPE, not inside our own ADDON_LOADED: a handler
+-- can only ever fire for events registered before the client fires them, and
+-- ADDON_LOADED fires right after this file's scope. A throw here would abort
+-- file scope before ensureSession()/record() ran. One event name this client
+-- does not know must cost exactly that one event.
+
+-- A "secret" (restricted) value cannot be compared; treat it as unknown and
+-- let RegisterEvent itself decide.
+local function Secret(value)
+	local isSecret = rawget(_G, 'issecretvalue')
+	if type(isSecret) ~= 'function' then return false end
+	local ok, secret = pcall(isSecret, value)
+	return ok and secret == true
+end
+
+local function EventValid(event)
+	local ok, api = pcall(function()
+		return C_EventUtils and C_EventUtils.IsEventValid
+	end)
+	if not ok or not api then return true end
+	local ok2, valid = pcall(api, event)
+	if not ok2 or valid == nil then return true end
+	if Secret(valid) then return true end
+	return valid ~= false
+end
+
+-- Returns false and bumps eventsSkipped instead of throwing. The pcall covers
+-- the method lookup too, so even a frame without RegisterEvent cannot throw
+-- from file scope.
+local function RegisterEventSafe(f, event)
+	if not EventValid(event) then
+		eventsSkipped = eventsSkipped + 1
+		return false
+	end
+	local ok = pcall(function() return f.RegisterEvent(f, event) end)
+	if not ok then
+		eventsSkipped = eventsSkipped + 1
+		return false
+	end
+	return true
+end
+
 local function ensureFrame()
 	if frame then return frame end
 	if type(rawget(_G, 'CreateFrame')) ~= 'function' then return nil end
 	frame = CreateFrame('Frame', 'CPBugFixEvents')
-	frame:RegisterEvent('ADDON_LOADED')
-	frame:RegisterEvent('PLAYER_LOGIN')
-	frame:RegisterEvent('PLAYER_ENTERING_WORLD')
+	RegisterEventSafe(frame, 'ADDON_LOADED')
+	RegisterEventSafe(frame, 'PLAYER_LOGIN')
+	RegisterEventSafe(frame, 'PLAYER_ENTERING_WORLD')
 	frame:SetScript('OnEvent', function(f, event, arg1)
 		local ok, err = pcall(handleEvent, f, event, arg1)
 		if not ok then
@@ -1009,6 +1064,11 @@ if type(rawget(_G, 'SlashCmdList')) == 'table' then
 	_G.SlashCmdList['CPBUGFIX'] = function(msg) slash(msg) end
 end
 
+-- KEPT AT FILE SCOPE, deliberately NOT inside the ADDON_LOADED handler: the
+-- handler cannot run before this file has registered ADDON_LOADED, and
+-- session/record work below must exist from load. Every registration goes
+-- through RegisterEventSafe() (0.1.7) because a throw here would abort file
+-- scope before ensureSession()/record() ran.
 ensureFrame()
 -- Create session/beats before the first snapshot, then write once so the
 -- SavedVariables file always exists from load.
@@ -1021,4 +1081,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.6'
+M.Version = '0.1.7'

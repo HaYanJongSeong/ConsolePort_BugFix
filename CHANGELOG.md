@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.7 - 2026-11-29 (event registration guard)
+
+- All three `RegisterEvent` calls now go through a local `RegisterEventSafe`
+  (`Secret` / `EventValid` / `RegisterEventSafe`, copied into this file from
+  ConsolePort_SoftTip's `C_EventUtils.IsEventValid` +
+  `pcall(frame.RegisterEvent, ...)` pattern; no shared module). An event this
+  client does not know, or refuses to register, is skipped silently instead
+  of throwing.
+- Why it matters: registration runs at file scope, deliberately **not** inside
+  the addon's own `ADDON_LOADED` handler (that handler cannot run before the
+  events are registered, so the file-scope placement is kept and commented).
+  A throw there aborted file scope before `ensureSession()` / `record()` and
+  killed the addon.
+- The skipped count is reported as `eventsSkipped=<n>` on one line of
+  `/cpbugfix status` (both the "no snapshot yet" and the normal branch).
+- TOC `## Interface` stays `120105, 120107, 16001`, now identical to
+  ConsolePort_SoftTip and ConsolePort_SmartExtraButton.
+- Tests: 2 event-guard regression scenarios (O1 `IsEventValid` false, O2
+  `RegisterEvent` throw) — `passed=202 failed=0` (0.1.6의 191).
+
 ## 0.1.6 - 2026-11-29
 
 - Expose `CPBugFix.Version` explicitly (`_G.CPBugFix.Version`) and print `version=` on the first line of `/cpbugfix status`; a test asserts the toc `## Version` equals `M.Version`.
