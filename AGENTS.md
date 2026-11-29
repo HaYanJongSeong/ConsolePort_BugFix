@@ -1,0 +1,34 @@
+# AGENTS.md — ConsolePort_BugFix
+
+## 역할
+
+ConsolePort 애드온 스택의 **읽기 전용 진단 기록기**. 게임 동작(타겟, 바인딩, 매크로,
+CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으면 애드온을 끄는 것이
+유일한 중지 방법이다.
+
+## 파일
+
+- `ConsolePort_BugFix.toc` — Interface `120105, 120107, 16001`, `SavedVariables: CPBugFixDB`,
+  `IconTexture`, 파일 목록. `RequiredDeps` 없음(단독 로드).
+- `ConsolePort_BugFix.lua` — 기록 로직 전체.
+- `tests/bugfix.lua` — 게임 없이 도는 스텁 하네스.
+- `scripts/deploy.sh` — 테스트 → 백업 → 복사 → sha256 검증.
+- `docs/design.md` — 필드·시점 결정.
+
+## 규칙
+
+1. 모든 클라이언트 읽기는 `pcall` 로 감싼다. 실패는 `CPBugFixDB.errors` 최근 5개에만
+   남기고 스냅샷 값은 `false` 로 둔다.
+2. `issecretvalue`/`canaccessvalue` 로 시크릿 값을 걸러 절대 저장·`tostring` 하지 않는다.
+3. 프레임을 만들거나 수정·훅하지 않는다. 이벤트용 `CPBugFixEvents` 프레임 1개만 허용.
+4. `SetBinding`, `SetCVar`, `SetAttribute`, `RunMacro` 등 쓰기 API를 추가하지 않는다.
+5. 필드는 최신 값만 유지한다(히스토리 배열 금지). `errors` 만 5개 상한.
+6. 개발 루프: `luajit -b ConsolePort_BugFix.lua /dev/null` → `luajit tests/bugfix.lua`
+   → `scripts/deploy.sh` → 저장소/설치본 `sha256sum` 일치 확인 → commit → push.
+7. 강제 푸시·게임 실행·`/reload`·WTF 편집·ConsolePort 설정 변경 금지.
+8. 버전을 올릴 때 `.toc` 와 `M.Version` 을 함께 고치고 CHANGELOG 에 적는다.
+
+## 금지
+
+- 게임 동작 변경, 다른 애드온 상태 변경, 파일 기록 이외의 부작용.
+- 진단 목적의 전역 error 핸들러 교체, 훅 설치.

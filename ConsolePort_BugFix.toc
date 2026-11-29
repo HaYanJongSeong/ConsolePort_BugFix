@@ -1,0 +1,8 @@
+## Interface: 120105, 120107, 16001
+## Title: ConsolePort_BugFix
+## Version: 0.1.0
+## Notes: Diagnostics recorder for the ConsolePort addon stack. Disable to stop recording.
+## SavedVariables: CPBugFixDB
+## IconTexture: Interface\Icons\INV_Misc_Spyglass_02
+
+ConsolePort_BugFix.lua
