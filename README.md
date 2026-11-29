@@ -18,6 +18,12 @@ ConsolePort 애드온 스택용 **진단 기록기**다. 게임 동작을 바꾸
   `mouseover`.
 - `hover` — 마우스 아래 프레임 이름(`unnamed:<타입>` 폴백), `GetMouseFoci()` 상위 5개,
   프레임 + 부모 3단계 체인, 표시 중인 `GameTooltipTextLeft1` 첫 줄. 값이 없으면 `false`.
+- `smart` — `ConsolePort_SmartExtraButton` 읽기 전용 요약: `CPEQ` 의
+  `Version`/`GetCastMode()`/`GetBindingKey()`/`GetStep()` 계열(pcall), `CPEQButton`·
+  `CPEQClearButton` 의 `type`/`step`/`macrotext`(앞 200자)/`IsShown`/`IsEnabled`/이름,
+  `CPEQDB` 의 `mode`/`castmode`/`anchor`/`bindMode`/`bind`/`spell.name`/`spell.id`/
+  `item`/`xhair`, `GetBindingAction('PAD4')`/`('ALT-PAD4')`, `InCombatLockdown()`.
+  값이 없으면 `false`.
 
 `CPBugFixDB.errors` — 이 애드온 자체 pcall 실패만 최근 5개 `{ at, msg }` 로 기록한다.
 
@@ -26,6 +32,7 @@ ConsolePort 애드온 스택용 **진단 기록기**다. 게임 동작을 바꾸
 - 강제 기록(값 비교 없음): 애드온 자신의 `ADDON_LOADED`, `PLAYER_LOGIN`,
   세션 첫 `PLAYER_ENTERING_WORLD`(로그인·`/reload` 직후), 파일 로드 직후 1회.
 - hover 는 0.25초 폴링에서 **값이 바뀐 키만** 기록한다.
+- smart 는 2초 폴링에서 **값이 바뀐 경우에만** 다시 쓴다(문자열 시그니처 비교).
 
 ## 명령
 
@@ -47,7 +54,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=56 failed=0`.
+현재 기준: `passed=83 failed=0`.
 
 배포:
 

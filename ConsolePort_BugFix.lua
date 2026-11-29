@@ -16,11 +16,14 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.0'
+M.Version = '0.1.1'
 
 local MAX_ERRORS = 5
 local HOVER_FOCI_MAX = 5
 local HOVER_POLL_SECONDS = 0.25
+local SMART_POLL_SECONDS = 2
+local SMART_MACRO_MAX = 200
+local SMART_DUMP_MACRO_MAX = 60
 
 local ADDONS = {
 	'ConsolePort',
@@ -271,6 +274,154 @@ local function snapshotHover(force)
 	end
 end
 
+--------------------------------------------------------------------------------
+-- SmartExtraButton diagnostic (read-only)                                     --
+--------------------------------------------------------------------------------
+
+-- Scalar read from a plain Lua table without indexing a nil/foreign object.
+local function tableScalar(t, key)
+	if type(t) ~= 'table' or not readable(t) then return false end
+	local ok, v = pcall(function() return t[key] end)
+	if not ok or not readable(v) then return false end
+	local tv = type(v)
+	if tv == 'string' or tv == 'number' or tv == 'boolean' then return v end
+	return false
+end
+
+-- Read one frame attribute, pcall guarded, secret filtered. 'macrotext' is
+-- clipped to SMART_MACRO_MAX characters.
+local function attrValue(btn, name)
+	if btn == nil or not readable(btn) then return false end
+	local okf, fn = pcall(function() return btn.GetAttribute end)
+	if not okf or type(fn) ~= 'function' then return false end
+	local ok, v = pcall(fn, btn, name)
+	if not ok or not readable(v) then return false end
+	local tv = type(v)
+	if tv == 'string' then
+		if name == 'macrotext' and #v > SMART_MACRO_MAX then
+			v = v:sub(1, SMART_MACRO_MAX)
+		end
+		return v
+	elseif tv == 'number' or tv == 'boolean' then
+		return v
+	end
+	return false
+end
+
+local function buttonSummary(btn)
+	if btn == nil or not readable(btn) then return false end
+	local out = {}
+	out.type = attrValue(btn, 'type')
+	out.step = attrValue(btn, 'step')
+	out.macrotext = attrValue(btn, 'macrotext')
+	out.shown = readBool(btn.IsShown, btn)
+	out.enabled = readBool(btn.IsEnabled, btn)
+	out.name = readText(btn.GetName, btn) or false
+	return out
+end
+
+-- Only documented CPEQ accessors are called. No db / global-field poking.
+local function cpeqSummary()
+	local api = rawget(_G, 'CPEQ')
+	if api == nil or not readable(api) then return false end
+	local out = {}
+	local okv, version = pcall(function() return api.Version end)
+	out.version = (okv and readable(version) and type(version) == 'string')
+		and version or false
+	local function call(name)
+		local okf, fn = pcall(function() return api[name] end)
+		if not okf or type(fn) ~= 'function' then return false end
+		local okc, v = pcall(fn)
+		if not okc or not readable(v) then return false end
+		local tv = type(v)
+		if tv == 'string' or tv == 'number' or tv == 'boolean' then return v end
+		return false
+	end
+	out.castmode = call('GetCastMode')
+	out.bindingKey = call('GetBindingKey')
+	-- GetStep() is not exported in 0.7.0; try GetStep / GetStepState / GetCurrentStep.
+	out.step = false
+	for _, name in ipairs({ 'GetStep', 'GetStepState', 'GetCurrentStep' }) do
+		local v = call(name)
+		if v ~= false then out.step = v; break end
+	end
+	return out
+end
+
+-- Only the named scalars from CPEQDB are read.
+local function cpeqDBSummary()
+	local t = rawget(_G, 'CPEQDB')
+	if type(t) ~= 'table' or not readable(t) then return false end
+	local out = {}
+	for _, key in ipairs({ 'mode', 'castmode', 'anchor', 'bindMode', 'bind',
+		'item', 'xhair' }) do
+		out[key] = tableScalar(t, key)
+	end
+	local oks, spell = pcall(function() return t.spell end)
+	if oks and readable(spell) and type(spell) == 'table' then
+		out.spellName = tableScalar(spell, 'name')
+		out.spellId = tableScalar(spell, 'id')
+	else
+		out.spellName = false
+		out.spellId = false
+	end
+	return out
+end
+
+local function buildSmart()
+	local s = {}
+	s.cpeq = cpeqSummary()
+	s.button = buttonSummary(rawget(_G, 'CPEQButton'))
+	s.clearButton = buttonSummary(rawget(_G, 'CPEQClearButton'))
+	s.db = cpeqDBSummary()
+	s.bindPAD4 = readText(rawget(_G, 'GetBindingAction'), 'PAD4') or false
+	s.bindAltPAD4 = readText(rawget(_G, 'GetBindingAction'), 'ALT-PAD4') or false
+	s.inCombat = readBool(rawget(_G, 'InCombatLockdown'))
+	return s
+end
+
+local function flat(v)
+	if v == nil or v == false then return '-' end
+	return tostring(v)
+end
+
+-- Cheap ordered signature so the 2 s poll only writes when something changed.
+local function smartSignature(s)
+	local c = type(s.cpeq) == 'table' and s.cpeq or {}
+	local b = type(s.button) == 'table' and s.button or {}
+	local cb = type(s.clearButton) == 'table' and s.clearButton or {}
+	local d = type(s.db) == 'table' and s.db or {}
+	return table.concat({
+		flat(c.version), flat(c.castmode), flat(c.bindingKey), flat(c.step),
+		flat(b.type), flat(b.step), flat(b.macrotext), flat(b.shown),
+		flat(b.enabled), flat(b.name),
+		flat(cb.type), flat(cb.step), flat(cb.macrotext), flat(cb.shown),
+		flat(cb.enabled), flat(cb.name),
+		flat(d.mode), flat(d.castmode), flat(d.anchor), flat(d.bindMode),
+		flat(d.bind), flat(d.spellName), flat(d.spellId), flat(d.item),
+		flat(d.xhair),
+		flat(s.bindPAD4), flat(s.bindAltPAD4), flat(s.inCombat),
+	}, '\31')
+end
+
+local function snapshotSmart(force)
+	local d = db.diag
+	if type(d) ~= 'table' then
+		d = {}
+		db.diag = d
+	end
+	local ok, s = pcall(buildSmart)
+	if not ok then
+		recordError('smart: ' .. tostring(s))
+		return
+	end
+	local sig = smartSignature(s)
+	if not force and d.smartSig == sig then return end
+	d.smart = s
+	d.smartSig = sig
+	d.smartAt = now()
+end
+
 local function snapshot()
 	local d = db.diag
 	if type(d) ~= 'table' then
@@ -286,6 +437,7 @@ end
 
 local function record(forceHover)
 	local d = snapshot()
+	snapshotSmart(true)
 	snapshotHover(forceHover == true)
 	return d
 end
@@ -322,6 +474,25 @@ local function status()
 	end
 end
 
+local function shorten(v, max)
+	if type(v) ~= 'string' then return v end
+	if #v > max then return v:sub(1, max) .. '...' end
+	return v
+end
+
+-- One-line SmartExtraButton summary for /cpbugfix dump.
+local function smartLine(s)
+	if type(s) ~= 'table' then return 'none' end
+	local c = type(s.cpeq) == 'table' and s.cpeq or {}
+	local b = type(s.button) == 'table' and s.button or {}
+	local d = type(s.db) == 'table' and s.db or {}
+	return ('cpeq=%s cast=%s key=%s step=%s btn=%s enabled=%s macro=%s mode=%s bind=%s combat=%s'):format(
+		oneline(c.version), oneline(c.castmode), oneline(c.bindingKey),
+		oneline(c.step), oneline(b.shown), oneline(b.enabled),
+		oneline(shorten(b.macrotext, SMART_DUMP_MACRO_MAX)),
+		oneline(d.mode), oneline(s.bindPAD4), oneline(s.inCombat))
+end
+
 local function dump()
 	local d = db.diag
 	if type(d) ~= 'table' or d.at == nil then
@@ -352,6 +523,7 @@ local function dump()
 		('CPBugFix dump: units softinteract=%s mouseover=%s'):format(
 			tostring(u.softinteract), tostring(u.mouseover)),
 		'CPBugFix dump: hover=' .. oneline(h.frame) .. ' chain=' .. oneline(h.parentChain),
+		'CPBugFix dump: smart=' .. smartLine(d.smart),
 		'CPBugFix dump: tooltip=' .. oneline(h.tooltip),
 		'CPBugFix dump: lastError=' .. (lastErr and oneline(lastErr.msg) or 'none'),
 	}
@@ -423,8 +595,16 @@ local function ensureFrame()
 		end
 	end)
 	local elapsed = 0
+	local smartElapsed = 0
 	frame:SetScript('OnUpdate', function(_, dt)
-		elapsed = elapsed + (tonumber(dt) or 0)
+		local delta = tonumber(dt) or 0
+		elapsed = elapsed + delta
+		smartElapsed = smartElapsed + delta
+		if smartElapsed >= SMART_POLL_SECONDS then
+			smartElapsed = 0
+			local ok, err = pcall(snapshotSmart, false)
+			if not ok then recordError('smart: ' .. tostring(err)) end
+		end
 		if elapsed < HOVER_POLL_SECONDS then return end
 		elapsed = 0
 		local ok, err = pcall(snapshotHover, false)
@@ -445,7 +625,8 @@ record(true)
 
 M.Snapshot = function() return snapshot() end
 M.SnapshotHover = function(force) snapshotHover(force) end
+M.SnapshotSmart = function(force) snapshotSmart(force) end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.0'
+M.Version = '0.1.1'

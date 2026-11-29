@@ -71,6 +71,11 @@ local function resetGlobals(opts)
 	end
 	if opts.isSecret then _G.issecretvalue = opts.isSecret else _G.issecretvalue = nil end
 	_G.canaccessvalue = nil
+	_G.CPEQ = opts.cpeq
+	_G.CPEQButton = opts.button
+	_G.CPEQClearButton = opts.clearButton
+	_G.CPEQDB = opts.cpeqdb
+	_G.InCombatLockdown = function() return opts.inCombat == true end
 end
 
 local function loadMod(opts)
@@ -109,7 +114,7 @@ do
 	local versions = {
 		ConsolePort = '1.2.3',
 		ConsolePort_SmartExtraButton = '0.7.0',
-		ConsolePort_BugFix = '0.1.0',
+		ConsolePort_BugFix = '0.1.1',
 	}
 	local loaded = { ConsolePort = true, ConsolePort_SmartExtraButton = true,
 		ConsolePort_BugFix = true }
@@ -120,7 +125,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.0', 'A: module loaded, version 0.1.0')
+	check(M ~= nil and M.Version == '0.1.1', 'A: module loaded, version 0.1.0')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -308,6 +313,124 @@ do
 	local ok = pcall(M3.SnapshotHover, true)
 	check(ok and _G.CPBugFixDB.diag.hover.frame == false,
 		'F: a throwing GetMouseFocus is pcall guarded')
+end
+
+--------------------------------------------------------------------------------
+-- G: SmartExtraButton diagnostic (diag.smart)
+--------------------------------------------------------------------------------
+do
+	local function newButton(name, attrs)
+		local b = {}
+		function b:GetAttribute(key)
+			if key == 'type' then return attrs.type end
+			if key == 'step' then return attrs.step end
+			if key == 'macrotext' then return attrs.macrotext end
+			return nil
+		end
+		function b:IsShown() return attrs.shown end
+		function b:IsEnabled() return attrs.enabled end
+		function b:GetName() return name end
+		return b
+	end
+
+	-- G1: absent CPEQ / button / CPEQDB is safe (false, no crash).
+	local T, M = loadMod({})
+	local d = _G.CPBugFixDB.diag
+	check(type(d.smart) == 'table', 'G: diag.smart exists with no addons')
+	check(d.smart.cpeq == false, 'G: absent CPEQ -> smart.cpeq=false')
+	check(d.smart.button == false, 'G: absent CPEQButton -> smart.button=false')
+	check(d.smart.clearButton == false, 'G: absent CPEQClearButton -> smart.clearButton=false')
+	check(d.smart.db == false, 'G: absent CPEQDB -> smart.db=false')
+	check(d.smart.bindPAD4 == false and d.smart.bindAltPAD4 == false,
+		'G: missing binding actions are false')
+	check(d.smart.inCombat == false, 'G: InCombatLockdown read as false')
+	check(type(d.smartAt) == 'number', 'G: smartAt timestamp recorded')
+
+	-- G2: full CPEQ / button / CPEQDB summary.
+	local longMacro = string.rep('M', 250)
+	local api = { Version = '0.7.0' }
+	function api.GetCastMode() return 'soft' end
+	function api.GetBindingKey() return 'PAD4' end
+	function api.GetStep() return 2 end
+	_G.CPEQ = api
+	local cpeqdb = {
+		mode = 'item', castmode = 'soft', anchor = 'cursor',
+		bindMode = 'pad4', bind = true, item = 'QuestItem',
+		xhair = true, spell = { name = 'Fireball', id = 133 },
+	}
+	local T2, M2 = loadMod({
+		cpeq = api,
+		button = newButton('CPEQButton', { type = 'macro', step = 1,
+			macrotext = longMacro, shown = true, enabled = false }),
+		clearButton = newButton('CPEQClearButton', { type = 'macro', step = 2,
+			macrotext = '/cast Clear', shown = false, enabled = true }),
+		cpeqdb = cpeqdb,
+		bindings = { PAD4 = 'CLICK CPEQButton', ['ALT-PAD4'] = 'CLICK CPEQButton' },
+		inCombat = true,
+	})
+	local s = _G.CPBugFixDB.diag.smart
+	check(s.cpeq.version == '0.7.0' and s.cpeq.castmode == 'soft',
+		'G: CPEQ version and GetCastMode read')
+	check(s.cpeq.bindingKey == 'PAD4' and s.cpeq.step == 2,
+		'G: CPEQ GetBindingKey and GetStep read')
+	check(s.button.type == 'macro' and s.button.step == 1,
+		'G: button type/step attributes recorded')
+	check(type(s.button.macrotext) == 'string' and #s.button.macrotext == 200,
+		'G: macrotext clipped to 200 chars')
+	check(s.button.shown == true and s.button.enabled == false,
+		'G: button shown/enabled recorded')
+	check(s.button.name == 'CPEQButton', 'G: button name recorded')
+	check(s.clearButton.type == 'macro' and s.clearButton.name == 'CPEQClearButton',
+		'G: clear button summarised the same way')
+	check(s.db.mode == 'item' and s.db.anchor == 'cursor'
+		and s.db.bindMode == 'pad4' and s.db.bind == true,
+		'G: CPEQDB mode/anchor/bindMode/bind read')
+	check(s.db.spellName == 'Fireball' and s.db.spellId == 133,
+		'G: CPEQDB spell name/id read')
+	check(s.db.item == 'QuestItem' and s.db.xhair == true,
+		'G: CPEQDB item/xhair read')
+	check(s.bindPAD4 == 'CLICK CPEQButton' and s.bindAltPAD4 == 'CLICK CPEQButton',
+		'G: PAD4 / ALT-PAD4 actions read')
+	check(s.inCombat == true, 'G: in-combat state read')
+
+	-- G3: a secret macrotext is dropped.
+	local secretButton = newButton('CPEQButton', { type = 'macro', step = 1,
+		macrotext = 'SECRET', shown = true, enabled = true })
+	local T3, M3 = loadMod({
+		cpeq = api,
+		button = secretButton,
+		cpeqdb = cpeqdb,
+		isSecret = function(v) return v == 'SECRET' end,
+	})
+	check(_G.CPBugFixDB.diag.smart.button.macrotext == false,
+		'G: a secret macrotext is ignored')
+
+	-- G4: only changed values are rewritten on the 2 s poll.
+	local dbT = { mode = 'item', castmode = 'soft' }
+	local T4, M4 = loadMod({ cpeq = api, cpeqdb = dbT })
+	local d4 = _G.CPBugFixDB.diag
+	local first = d4.smart
+	check(first.db.mode == 'item', 'G: initial smart snapshot stored')
+	M4.SnapshotSmart(false)
+	check(d4.smart == first, 'G: unchanged poll does not rewrite smart')
+	dbT.mode = 'spell'
+	M4.SnapshotSmart(false)
+	check(d4.smart ~= first and d4.smart.db.mode == 'spell',
+		'G: a changed CPEQDB value rewrites smart')
+	local second = d4.smart
+	T4.update(1.0)
+	check(d4.smart == second, 'G: under 2 s the poll does not rewrite smart')
+	dbT.mode = 'item'
+	T4.update(1.1)
+	check(d4.smart ~= second and d4.smart.db.mode == 'item',
+		'G: the 2 s poll picks up a change once')
+
+	-- G5: dump carries one smart= line.
+	local T5, M5 = loadMod({ cpeq = api, cpeqdb = cpeqdb })
+	T5.cmd('dump')
+	local out = T5.prints[#T5.prints] or ''
+	check(out:find('smart=', 1, true) ~= nil and out:find('cpeq=0.7.0', 1, true) ~= nil,
+		'G: /cpbugfix dump shows a smart= summary line')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

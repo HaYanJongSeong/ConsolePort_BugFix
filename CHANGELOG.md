@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 - 2026-11-29
+
+- Add read-only `CPBugFixDB.diag.smart`: `CPEQ` version/castmode/bindingKey/step,
+  `CPEQButton`/`CPEQClearButton` type/step/macrotext (first 200 chars)/shown/
+  enabled/name, `CPEQDB` mode/castmode/anchor/bindMode/bind/spell/item/xhair,
+  `GetBindingAction('PAD4')`/`('ALT-PAD4')` and `InCombatLockdown()`.
+- Refresh smart at the forced record points and on a 2 s poll only when the
+  signature changes; add a one-line `smart=` summary to `/cpbugfix dump`.
+- Tests: 83 checks.
+
 ## 0.1.0 - 2026-11-29 (initial split from ConsolePort_SmartExtraButton)
 
 - New standalone diagnostics recorder: `CPBugFixDB.diag` snapshot with `at`,
