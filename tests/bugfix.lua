@@ -154,7 +154,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.5', 'A: module loaded, version 0.1.5')
+	check(M ~= nil and M.Version == '0.1.6', 'A: module loaded, version 0.1.6')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -166,7 +166,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.5', 'A: diag.version is 0.1.5')
+	check(d.version == '0.1.6', 'A: diag.version is 0.1.6')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -574,7 +574,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.5', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.6', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -615,7 +615,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: v0.1.5', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.6', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -819,6 +819,33 @@ do
 	T6.clearPrints(); T6.cmd('rpc')
 	check(T6.out():find('id=ok1', 1, true) ~= nil,
 		'L: /cpbugfix rpc reflects the current result')
+end
+
+
+-- M: version = toc ## Version = _G.CPBugFix.Version; status first line -------
+do
+	local TESTS_DIR = (arg and arg[0] and arg[0]:match('^(.*)[/\\]')) or 'tests'
+	local ROOTDIR = TESTS_DIR:match('^(.*)[/\\]') or '.'
+	local tocFile = io.open(ROOTDIR .. '/ConsolePort_BugFix.toc', 'r')
+	check(tocFile ~= nil, 'M: toc is readable')
+	local tocVer
+	if tocFile then
+		for line in tocFile:lines() do
+			tocVer = line:match('^##%s*Version:%s*(%S+)')
+			if tocVer then break end
+		end
+		tocFile:close()
+	end
+	local T, M = loadMod({})
+	check(M ~= nil and M.Version == '0.1.6', 'M: code version is 0.1.6')
+	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
+		'M: _G.CPBugFix.Version exposes the code version')
+	check(tocVer == M.Version,
+		'M: toc Version (' .. tostring(tocVer) .. ') == code Version (' ..
+		tostring(M.Version) .. ')')
+	T.cmd('status')
+	check((T.prints[1] or ''):find('version=' .. tostring(M.Version), 1, true) ~= nil,
+		'M: /cpbugfix status first line carries version=' .. tostring(M.Version))
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

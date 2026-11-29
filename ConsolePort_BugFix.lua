@@ -25,7 +25,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.5'
+M.Version = '0.1.6'
 
 local MAX_ERRORS = 5
 local HEARTBEAT_SECONDS = 2
@@ -529,13 +529,13 @@ local USAGE = 'CPBugFix: /cpbugfix state | key | macro | cpeq | click | rpc | st
 local function statusLines()
 	local d = db.diag
 	if type(d) ~= 'table' or d.at == nil then
-		return { 'CPBugFix: no snapshot yet (recording starts at login)' }
+		return { ('CPBugFix: version=%s no snapshot yet (recording starts at login)'):format(M.Version) }
 	end
 	local h = type(d.hover) == 'table' and d.hover or {}
 	local b = type(d.bindings) == 'table' and d.bindings or {}
 	local u = type(d.units) == 'table' and d.units or {}
 	return {
-		('CPBugFix: v%s at=%s errors=%d'):format(
+		('CPBugFix: version=%s at=%s errors=%d'):format(
 			M.Version, tostring(d.at), #(db.errors or {})),
 		('CPBugFix: session=%s beats=%s savedAt=%s'):format(
 			oneline(d.session), tostring(d.beats or 0), tostring(d.savedAt)),
@@ -999,4 +999,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.5'
+M.Version = '0.1.6'

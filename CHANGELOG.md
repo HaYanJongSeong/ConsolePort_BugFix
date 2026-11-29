@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6 - 2026-11-29
+
+- Expose `CPBugFix.Version` explicitly (`_G.CPBugFix.Version`) and print `version=` on the first line of `/cpbugfix status`; a test asserts the toc `## Version` equals `M.Version`.
+
 ## 0.1.5 - 2026-11-29
 
 - Add an RPC request/response bridge for file-based round trips with the calling
