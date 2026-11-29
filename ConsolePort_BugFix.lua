@@ -7,18 +7,21 @@
 -- recording.
 --
 -- SavedVariables: CPBugFixDB (account-wide)
---   CPBugFixDB.diag   = newest snapshot only (no history array)
---                        + session/beats heartbeat so a fresh file proves the
---                          addon is actually loaded and writing right now
---   CPBugFixDB.errors = last 5 { at, msg } entries from this addon's own pcall
---                       failures
+--   CPBugFixDB.diag      = newest snapshot only (no history array)
+--                          + session/beats heartbeat so a fresh file proves the
+--                            addon is actually loaded and writing right now
+--   CPBugFixDB.errors    = last 5 { at, msg } entries from this addon's own pcall
+--                          failures
+--   CPBugFixDB.queue     = up to 10 '/cpbugfix ...' strings, run once on the
+--                          addon's own ADDON_LOADED, then emptied
+--   CPBugFixDB.queueLog  = last 20 { at, cmd, ok, reason } entries
 --
 -- File location:
 --   WTF/Account/<accountID>/SavedVariables/CPBugFixDB.lua
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.3'
+M.Version = '0.1.4'
 
 local MAX_ERRORS = 5
 local HEARTBEAT_SECONDS = 2
@@ -27,6 +30,9 @@ local HOVER_FOCI_MAX = 5
 local HOVER_POLL_SECONDS = 0.25
 local SMART_MACRO_MAX = 200
 local SMART_DUMP_MACRO_MAX = 60
+local STATE_MACRO_MAX = 80
+local MAX_QUEUE = 10
+local MAX_QUEUE_LOG = 20
 
 local ADDONS = {
 	'ConsolePort',
@@ -52,6 +58,8 @@ if type(db) ~= 'table' then
 end
 if type(db.diag) ~= 'table' then db.diag = {} end
 if type(db.errors) ~= 'table' then db.errors = {} end
+if type(db.queue) ~= 'table' then db.queue = {} end
+if type(db.queueLog) ~= 'table' then db.queueLog = {} end
 
 local function now()
 	local f = rawget(_G, 'time')
@@ -482,28 +490,14 @@ end
 
 local function oneline(v)
 	if v == nil or v == false then return 'none' end
-	return tostring(v):gsub('\n', '|n')
+	local s = tostring(v):gsub('\n', '|n')
+	return s
 end
 
-local function status()
-	local d = db.diag
-	if type(d) ~= 'table' or d.at == nil then
-		say('CPBugFix: no snapshot yet (recording starts at login)')
-	else
-		local h = type(d.hover) == 'table' and d.hover or {}
-		local b = type(d.bindings) == 'table' and d.bindings or {}
-		local u = type(d.units) == 'table' and d.units or {}
-		say(('CPBugFix: v%s at=%s errors=%d'):format(
-			M.Version, tostring(d.at), #(db.errors or {})))
-		say(('CPBugFix: session=%s beats=%s savedAt=%s'):format(
-			oneline(d.session), tostring(d.beats or 0), tostring(d.savedAt)))
-		say(('CPBugFix: PAD4=%s PAD2=%s ALT-PAD4=%s'):format(
-			oneline(b.PAD4), oneline(b.PAD2), oneline(b['ALT-PAD4'])))
-		say(('CPBugFix: target=%s hostile=%s softenemy=%s softfriend=%s softinteract=%s mouseover=%s'):format(
-			tostring(u.target), tostring(u.targetHostile), tostring(u.softenemy),
-			tostring(u.softfriend), tostring(u.softinteract), tostring(u.mouseover)))
-		say('CPBugFix: hover=' .. oneline(h.frame) .. ' tooltip=' .. oneline(h.tooltip))
-	end
+-- Every handler returns an array of single-line strings. Nothing wraps print:
+-- chat output and RPC result collection both consume these lines directly.
+local function emit(lines)
+	for i = 1, #lines do say(lines[i]) end
 end
 
 local function shorten(v, max)
@@ -525,11 +519,34 @@ local function smartLine(s)
 		oneline(d.mode), oneline(s.bindPAD4), oneline(s.inCombat))
 end
 
-local function dump()
+local USAGE = 'CPBugFix: /cpbugfix state | key | macro | cpeq | click | rpc | status | dump | clear'
+
+local function statusLines()
 	local d = db.diag
 	if type(d) ~= 'table' or d.at == nil then
-		say('CPBugFix dump: no snapshot yet')
-		return
+		return { 'CPBugFix: no snapshot yet (recording starts at login)' }
+	end
+	local h = type(d.hover) == 'table' and d.hover or {}
+	local b = type(d.bindings) == 'table' and d.bindings or {}
+	local u = type(d.units) == 'table' and d.units or {}
+	return {
+		('CPBugFix: v%s at=%s errors=%d'):format(
+			M.Version, tostring(d.at), #(db.errors or {})),
+		('CPBugFix: session=%s beats=%s savedAt=%s'):format(
+			oneline(d.session), tostring(d.beats or 0), tostring(d.savedAt)),
+		('CPBugFix: PAD4=%s PAD2=%s ALT-PAD4=%s'):format(
+			oneline(b.PAD4), oneline(b.PAD2), oneline(b['ALT-PAD4'])),
+		('CPBugFix: target=%s hostile=%s softenemy=%s softfriend=%s softinteract=%s mouseover=%s'):format(
+			tostring(u.target), tostring(u.targetHostile), tostring(u.softenemy),
+			tostring(u.softfriend), tostring(u.softinteract), tostring(u.mouseover)),
+		'CPBugFix: hover=' .. oneline(h.frame) .. ' tooltip=' .. oneline(h.tooltip),
+	}
+end
+
+local function dumpLines()
+	local d = db.diag
+	if type(d) ~= 'table' or d.at == nil then
+		return { 'CPBugFix dump: no snapshot yet' }
 	end
 	local h = type(d.hover) == 'table' and d.hover or {}
 	local addons = type(d.loadedAddons) == 'table' and d.loadedAddons or {}
@@ -537,7 +554,7 @@ local function dump()
 	local u = type(d.units) == 'table' and d.units or {}
 	local errs = db.errors or {}
 	local lastErr = errs[#errs]
-	local lines = {
+	return {
 		('CPBugFix dump: at=%s errors=%d v=%s beats=%s session=%s'):format(
 			tostring(d.at), #errs, tostring(d.version), tostring(d.beats or 0),
 			oneline(d.session)),
@@ -561,32 +578,209 @@ local function dump()
 		'CPBugFix dump: tooltip=' .. oneline(h.tooltip),
 		'CPBugFix dump: lastError=' .. (lastErr and oneline(lastErr.msg) or 'none'),
 	}
-	say(table.concat(lines, '\n'))
 end
 
-local function clear()
+local function clearLines()
 	db.diag = {}
 	db.errors = {}
-	say('CPBugFix: diag and errors cleared')
+	return { 'CPBugFix: diag and errors cleared' }
+end
+
+-- One-line read-only state summary.
+local function stateLines()
+	local d = db.diag
+	if type(d) ~= 'table' or d.at == nil then
+		return { 'CPBugFix state: no snapshot yet' }
+	end
+	local b = type(d.bindings) == 'table' and d.bindings or {}
+	local smart = type(d.smart) == 'table' and d.smart or {}
+	local btn = type(smart.button) == 'table' and smart.button or {}
+	local cdb = type(smart.db) == 'table' and smart.db or {}
+	local macro = text(btn.macrotext) or 'none'
+	if #macro > STATE_MACRO_MAX then macro = macro:sub(1, STATE_MACRO_MAX) .. '...' end
+	local spell = oneline(cdb.spellName)
+	if spell == 'none' then spell = oneline(cdb.spellId) end
+	return {
+		('CPBugFix state: v=%s beats=%s PAD4=%s ALT-PAD4=%s macro=%s bindMode=%s spell=%s item=%s'):format(
+			tostring(d.version or M.Version), tostring(d.beats or 0),
+			oneline(b.PAD4), oneline(b['ALT-PAD4']), macro,
+			oneline(cdb.bindMode), spell, oneline(cdb.item)),
+	}
+end
+
+local function keyLines(arg)
+	local key = (arg ~= '' and arg) or 'PAD4'
+	local ok, action = safeCall(rawget(_G, 'GetBindingAction'), key)
+	local v = false
+	if ok and readable(action) then
+		if type(action) == 'string' then v = action
+		elseif type(action) == 'number' then v = tostring(action) end
+	end
+	return { ('CPBugFix: key %s = %s'):format(key, oneline(v)) }
+end
+
+local function macroLines(arg)
+	local name = (arg ~= '' and arg) or 'CPEQ_Y'
+	local idx = false
+	local okIdx, v = safeCall(rawget(_G, 'GetMacroIndexByName'), name)
+	if okIdx and readable(v) and (type(v) == 'number' or type(v) == 'string') then
+		idx = v
+	end
+	local body = false
+	if idx ~= false then
+		local okBody, b = safeCall(rawget(_G, 'GetMacroBody'), idx)
+		if okBody and readable(b) and type(b) == 'string' then body = b end
+	end
+	body = shorten(body, SMART_MACRO_MAX)
+	return { ('CPBugFix: macro %s index=%s body=%s'):format(
+		name, oneline(idx), oneline(body)) }
+end
+
+local function cpeqLines()
+	local d = db.diag
+	local s = type(d) == 'table' and d.smart or false
+	if type(s) ~= 'table' then return { 'CPBugFix cpeq: no snapshot yet' } end
+	local c = type(s.cpeq) == 'table' and s.cpeq or {}
+	local b = type(s.button) == 'table' and s.button or {}
+	local cdb = type(s.db) == 'table' and s.db or {}
+	local bind = type(s.binding) == 'table' and s.binding or {}
+	local macro = text(b.macrotext) or 'none'
+	if #macro > STATE_MACRO_MAX then macro = macro:sub(1, STATE_MACRO_MAX) .. '...' end
+	local spell = oneline(cdb.spellName)
+	if spell == 'none' then spell = oneline(cdb.spellId) end
+	return {
+		('CPBugFix cpeq: version=%s cast=%s key=%s step=%s'):format(
+			oneline(c.version), oneline(c.castmode), oneline(c.bindingKey), oneline(c.step)),
+		('CPBugFix cpeq: button=%s shown=%s enabled=%s name=%s'):format(
+			oneline(b.type), oneline(b.shown), oneline(b.enabled), oneline(b.name)),
+		'CPBugFix cpeq: macro=' .. macro,
+		('CPBugFix cpeq: mode=%s bindMode=%s bind=%s spell=%s item=%s'):format(
+			oneline(cdb.mode), oneline(cdb.bindMode), oneline(cdb.bind), spell, oneline(cdb.item)),
+		('CPBugFix cpeq: PAD4=%s ALT-PAD4=%s set=%s combat=%s'):format(
+			oneline(bind.pad4), oneline(bind.altPad4), oneline(bind.set), oneline(s.inCombat)),
+	}
+end
+
+-- A frame is clickable here only when it reports a button object type. Nothing
+-- is changed except one LeftButton click on that existing button.
+local function isButton(obj)
+	if obj == nil or not readable(obj) then return false end
+	local okf, fn = pcall(function() return obj.GetObjectType end)
+	if not okf or type(fn) ~= 'function' then return false end
+	local ok, t = pcall(fn, obj)
+	if not ok or not readable(t) or type(t) ~= 'string' then return false end
+	local okc, click = pcall(function() return obj.Click end)
+	if not okc or type(click) ~= 'function' then return false end
+	return t == 'Button' or t == 'CheckButton'
+end
+
+local function clickLines(arg)
+	local name = arg or ''
+	if name == '' then
+		return { 'CPBugFix: click <buttonName> required' }, false, 'missing button name'
+	end
+	if readBool(rawget(_G, 'InCombatLockdown')) then
+		return { 'CPBugFix: click ' .. name .. ' rejected (in combat)' }, false, 'in combat'
+	end
+	local obj = rawget(_G, name)
+	if not isButton(obj) then
+		return { 'CPBugFix: click ' .. name .. ' rejected (not a button)' }, false, 'not a button'
+	end
+	local okc, err = pcall(function() obj:Click('LeftButton') end)
+	if not okc then
+		return { 'CPBugFix: click ' .. name .. ' failed: ' .. tostring(err) }, false, 'click failed'
+	end
+	return { 'CPBugFix: clicked ' .. name .. ' (LeftButton)' }, true, nil
+end
+
+local function dispatch(msg)
+	local s = tostring(msg or '')
+	local cmd = s:match('^%s*(%S*)') or ''
+	local arg = s:match('^%s*%S+%s*(.-)%s*$') or ''
+	cmd = cmd:lower()
+	if cmd == '' or cmd == 'status' then
+		return { ok = true, lines = statusLines() }
+	elseif cmd == 'dump' then
+		return { ok = true, lines = dumpLines() }
+	elseif cmd == 'clear' then
+		return { ok = true, lines = clearLines() }
+	elseif cmd == 'state' then
+		return { ok = true, lines = stateLines() }
+	elseif cmd == 'key' then
+		return { ok = true, lines = keyLines(arg) }
+	elseif cmd == 'macro' then
+		return { ok = true, lines = macroLines(arg) }
+	elseif cmd == 'cpeq' then
+		return { ok = true, lines = cpeqLines() }
+	elseif cmd == 'click' then
+		local lines, ok, reason = clickLines(arg)
+		return { ok = ok, lines = lines, reason = reason }
+	end
+	local reason = 'unknown command: ' .. cmd
+	return { ok = false, reason = reason, lines = { 'CPBugFix: ' .. reason, USAGE } }
+end
+
+-- Accept a full '/cpbugfix ...' string from an offline queue or an RPC request.
+local function parseRequest(raw)
+	if type(raw) ~= 'string' then return nil, 'not a string' end
+	local head = raw:match('^%s*(%S+)')
+	if not head or head:lower() ~= '/cpbugfix' then
+		return nil, 'not a /cpbugfix command'
+	end
+	local rest = raw:match('^%s*%S+%s*(.-)%s*$') or ''
+	return rest, nil
 end
 
 local function slash(msg)
-	local cmd = tostring(msg or ''):lower():match('^%s*(%S*)') or ''
-	if cmd == 'status' then
-		status()
-	elseif cmd == 'dump' then
-		dump()
-	elseif cmd == 'clear' then
-		clear()
-	else
-		say('CPBugFix: /cpbugfix status | dump | clear')
-	end
+	local r = dispatch(tostring(msg or ''))
+	emit(r.lines)
 end
 
-M.status = status
-M.dump = dump
-M.clear = clear
+-- Offline queue: only '/cpbugfix ...' strings are run, at most MAX_QUEUE. The
+-- queue is emptied after the pass; results are printed one line at a time and
+-- appended to queueLog (cap MAX_QUEUE_LOG).
+local QUEUE_CMDS = {
+	state = true, key = true, macro = true, cpeq = true, click = true,
+	status = true, dump = true, clear = true,
+}
+
+local function queueRun()
+	local q = db.queue
+	if type(q) ~= 'table' then return end
+	local n = math.min(#q, MAX_QUEUE)
+	for i = 1, n do
+		local raw = q[i]
+		local rest, err = parseRequest(raw)
+		local lines, okRun, reason
+		if not rest then
+			okRun, reason = false, err or 'not a /cpbugfix command'
+			lines = { 'CPBugFix queue: rejected ' .. tostring(raw) .. ' (' .. reason .. ')' }
+		else
+			local cmd = rest:match('^%s*(%S*)') or ''
+			cmd = cmd:lower()
+			if not QUEUE_CMDS[cmd] then
+				okRun, reason = false, 'command not allowed: ' .. cmd
+				lines = { 'CPBugFix queue: rejected ' .. tostring(raw) .. ' (' .. reason .. ')' }
+			else
+				local r = dispatch(rest)
+				okRun, reason, lines = r.ok, r.reason, r.lines
+			end
+		end
+		emit(lines)
+		local log = db.queueLog
+		log[#log + 1] = { at = now(), cmd = tostring(raw), ok = okRun, reason = reason }
+		while #log > MAX_QUEUE_LOG do table.remove(log, 1) end
+	end
+	db.queue = {}
+end
+
+M.status = function() emit(statusLines()) end
+M.dump = function() emit(dumpLines()) end
+M.clear = function() emit(clearLines()) end
 M.slash = slash
+M.Dispatch = dispatch
+M.ParseRequest = parseRequest
+M.QueueRun = queueRun
 
 --------------------------------------------------------------------------------
 -- Event frame (the only frame this addon creates)                             --
@@ -599,6 +793,7 @@ local function handleEvent(_, event, arg1)
 	if event == 'ADDON_LOADED' then
 		if arg1 == 'ConsolePort_BugFix' then
 			record(true)
+			queueRun()
 		end
 		return
 	end
@@ -673,4 +868,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.3'
+M.Version = '0.1.4'

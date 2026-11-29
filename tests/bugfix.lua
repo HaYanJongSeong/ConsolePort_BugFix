@@ -33,6 +33,12 @@ local function resetGlobals(opts)
 	_G.CPBugFix = nil
 	_G.SlashCmdList = {}
 	_G.SLASH_CPBUGFIX1 = nil
+	for _, name in ipairs({ 'TestButton', 'TestCheck', 'FakeFrame', 'NoClick' }) do
+		_G[name] = nil
+	end
+	if opts.buttons then
+		for name, btn in pairs(opts.buttons) do _G[name] = btn end
+	end
 	_G.C_AddOns = {
 		IsAddOnLoaded = function(name) return (stub.loaded or {})[name] == true end,
 		GetAddOnMetadata = function(name, field)
@@ -50,6 +56,16 @@ local function resetGlobals(opts)
 		if stub.bindingSetThrow then error('set boom') end
 		return stub.bindingSet
 	end
+	_G.GetMacroIndexByName = function(name)
+		if stub.macroThrow then error('macro boom') end
+		return (stub.macros or {})[name]
+	end
+	_G.GetMacroBody = function(index)
+		if stub.bodyThrow then error('body boom') end
+		return (stub.bodies or {})[index]
+	end
+	_G.SetBinding = function() error('SetBinding must never be called') end
+	_G.SetCVar = function() error('SetCVar must never be called') end
 	_G.UnitExists = function(unit)
 		if stub.unitThrow then error('unit boom') end
 		return (stub.units or {})[unit] == true
@@ -80,6 +96,7 @@ local function resetGlobals(opts)
 	_G.CPEQClearButton = opts.clearButton
 	_G.CPEQDB = opts.cpeqdb
 	_G.InCombatLockdown = function() return opts.inCombat == true end
+	if opts.sv then _G.CPBugFixDB = opts.sv end
 end
 
 local function loadMod(opts)
@@ -91,6 +108,10 @@ local function loadMod(opts)
 	stub.bindingThrow = opts.bindingThrow
 	stub.bindingSet = opts.bindingSet
 	stub.bindingSetThrow = opts.bindingSetThrow
+	stub.macros = opts.macros
+	stub.bodies = opts.bodies
+	stub.macroThrow = opts.macroThrow
+	stub.bodyThrow = opts.bodyThrow
 	local frames = {}
 	local scripts = {}
 	_G.CreateFrame = function(kind, name)
@@ -104,6 +125,8 @@ local function loadMod(opts)
 	chunk()
 	local M = _G.CPBugFix
 	local T = { frames = frames, scripts = scripts, M = M, prints = prints }
+	function T.out() return table.concat(prints, '\n') end
+	function T.clearPrints() for i = #prints, 1, -1 do prints[i] = nil end end
 	function T.fire(event, arg1)
 		local f = frames[1]
 		return scripts.OnEvent(f, event, arg1)
@@ -131,7 +154,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.3', 'A: module loaded, version 0.1.3')
+	check(M ~= nil and M.Version == '0.1.4', 'A: module loaded, version 0.1.4')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -143,7 +166,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.3', 'A: diag.version is 0.1.3')
+	check(d.version == '0.1.4', 'A: diag.version is 0.1.4')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -280,8 +303,9 @@ do
 	T.cmd('status')
 	check((T.prints[#T.prints] or ''):find('CPBugFix:', 1, true) ~= nil,
 		'E: /cpbugfix status prints a summary')
+	T.clearPrints()
 	T.cmd('dump')
-	local out = T.prints[#T.prints] or ''
+	local out = T.out()
 	local lines = 1
 	for _ in out:gmatch('\n') do lines = lines + 1 end
 	check(out:find('CPBugFix dump:', 1, true) ~= nil and lines <= 10,
@@ -463,7 +487,7 @@ do
 	-- G5: dump carries one smart= line.
 	local T5, M5 = loadMod({ cpeq = api, cpeqdb = cpeqdb })
 	T5.cmd('dump')
-	local out = T5.prints[#T5.prints] or ''
+	local out = T5.out()
 	check(out:find('smart=', 1, true) ~= nil and out:find('cpeq=0.7.0', 1, true) ~= nil,
 		'G: /cpbugfix dump shows a smart= summary line')
 	check(out:find('beats=', 1, true) ~= nil and out:find('session=', 1, true) ~= nil,
@@ -507,6 +531,195 @@ do
 	})
 	check(_G.CPBugFixDB.diag.smart.binding.set == false,
 		'H: a secret GetCurrentBindingSet is dropped')
+end
+
+--------------------------------------------------------------------------------
+-- I: read-only utility commands (state / key / macro / cpeq / no-arg)
+--------------------------------------------------------------------------------
+local function newButton(name, kind, clicks)
+	local b = { name = name, kind = kind or 'Button', clicks = clicks }
+	function b:GetObjectType() return self.kind end
+	function b:GetName() return self.name end
+	function b:Click(which) self.clicks[#self.clicks + 1] = which end
+	return b
+end
+
+do
+	local longMacro = string.rep('A', 120)
+	local api = { Version = '0.7.0' }
+	function api.GetCastMode() return 'soft' end
+	function api.GetBindingKey() return 'PAD4' end
+	function api.GetStep() return 3 end
+	local cpeqdb = { mode = 'item', bindMode = 'pad4', bind = true,
+		item = 'QuestItem', spell = { name = 'Fireball', id = 133 } }
+	local smartButton = newButton('CPEQButton', 'Button', {})
+	function smartButton:GetAttribute(key)
+		if key == 'type' then return 'macro' end
+		if key == 'macrotext' then return longMacro end
+		if key == 'step' then return 2 end
+		return nil
+	end
+	function smartButton:IsShown() return true end
+	function smartButton:IsEnabled() return true end
+	local T, M = loadMod({
+		cpeq = api, cpeqdb = cpeqdb,
+		button = smartButton,
+		bindings = { PAD4 = 'CLICK CPEQButton',
+			['ALT-PAD4'] = 'CLICK CPEQButton', PAD2 = 'CLICK Other' },
+		macros = { CPEQ_Y = 4, Other = 7 },
+		bodies = { [4] = '/cast Fireball|n/petattack', [7] = '/use 6948' },
+	})
+
+	T.clearPrints(); T.cmd('state')
+	local out = T.out()
+	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
+	check(#T.prints == 1, 'I: state is a single line')
+	check(out:find('v=0.1.4', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+		'I: state shows version and beats')
+	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
+		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
+		'I: state shows PAD4/ALT-PAD4 actions')
+	check(out:find('macro=' .. string.rep('A', 80), 1, true) ~= nil
+		and out:find('...', 1, true) ~= nil,
+		'I: state clips CPEQButton macrotext to the first 80 chars')
+	check(out:find('bindMode=pad4', 1, true) ~= nil
+		and out:find('spell=Fireball', 1, true) ~= nil
+		and out:find('item=QuestItem', 1, true) ~= nil,
+		'I: state shows bindMode/spell/item')
+
+	T.clearPrints(); T.cmd('key')
+	check(T.out():find('key PAD4 = CLICK CPEQButton', 1, true) ~= nil,
+		'I: key defaults to PAD4')
+	T.clearPrints(); T.cmd('key ALT-PAD4')
+	check(T.out():find('key ALT-PAD4 = CLICK CPEQButton', 1, true) ~= nil,
+		'I: key reads an explicit key')
+	T.clearPrints(); T.cmd('key PAD8')
+	check(T.out():find('key PAD8 = none', 1, true) ~= nil,
+		'I: a missing binding reads none')
+
+	T.clearPrints(); T.cmd('macro')
+	check(T.out():find('macro CPEQ_Y index=4 body=/cast Fireball|n/petattack', 1, true) ~= nil,
+		'I: macro defaults to CPEQ_Y with index and body')
+	T.clearPrints(); T.cmd('macro Other')
+	check(T.out():find('macro Other index=7 body=/use 6948', 1, true) ~= nil,
+		'I: macro reads a named macro')
+	T.clearPrints(); T.cmd('macro Missing')
+	check(T.out():find('macro Missing index=none body=none', 1, true) ~= nil,
+		'I: a missing macro degrades cleanly')
+
+	T.clearPrints(); T.cmd('cpeq')
+	check(#T.prints <= 5 and T.out():find('CPBugFix cpeq:', 1, true) ~= nil,
+		'I: cpeq summary is at most 5 lines')
+	check(T.out():find('bindMode=pad4', 1, true) ~= nil
+		and T.out():find('PAD4=CLICK CPEQButton', 1, true) ~= nil,
+		'I: cpeq summary carries smart fields')
+
+	T.clearPrints(); T.cmd('')
+	check(T.out():find('CPBugFix: v0.1.4', 1, true) ~= nil,
+		'I: no argument keeps the status summary')
+	check(#T.frames == 1, 'I: read-only commands create no extra frames')
+	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
+
+	local T2, M2 = loadMod({ macroThrow = true, bodyThrow = true })
+	T2.clearPrints(); T2.cmd('macro')
+	check(T2.out():find('macro CPEQ_Y index=none body=none', 1, true) ~= nil,
+		'I: a throwing macro API degrades cleanly')
+end
+
+--------------------------------------------------------------------------------
+-- J: click (only an existing button, only out of combat, one LeftButton)
+--------------------------------------------------------------------------------
+do
+	local clicks = {}
+	local T, M = loadMod({ buttons = {
+		TestButton = newButton('TestButton', 'Button', clicks),
+		TestCheck = newButton('TestCheck', 'CheckButton', clicks),
+	} })
+	local fake = { kind = 'Frame' }
+	function fake:GetObjectType() return self.kind end
+	_G.FakeFrame = fake
+	local noclick = { kind = 'Button' }
+	function noclick:GetObjectType() return self.kind end
+	_G.NoClick = noclick
+
+	T.clearPrints(); T.cmd('click TestButton')
+	check(#clicks == 1 and clicks[1] == 'LeftButton',
+		'J: click calls LeftButton exactly once')
+	check(T.out():find('clicked TestButton', 1, true) ~= nil,
+		'J: click success is reported')
+	check(#T.frames == 1, 'J: click creates no frame')
+	T.clearPrints(); T.cmd('click TestCheck')
+	check(#clicks == 2, 'J: a CheckButton is clickable')
+	T.clearPrints(); T.cmd('click FakeFrame')
+	check(#clicks == 2 and T.out():find('not a button', 1, true) ~= nil,
+		'J: a non-button frame is refused')
+	T.clearPrints(); T.cmd('click NoClick')
+	check(#clicks == 2 and T.out():find('not a button', 1, true) ~= nil,
+		'J: a button without Click is refused')
+	T.clearPrints(); T.cmd('click Missing')
+	check(#clicks == 2 and T.out():find('not a button', 1, true) ~= nil,
+		'J: a missing button is refused')
+	T.clearPrints(); T.cmd('click')
+	check(T.out():find('buttonName> required', 1, true) ~= nil,
+		'J: click requires a button name')
+
+	local clicks2 = {}
+	local T2, M2 = loadMod({ inCombat = true, buttons = {
+		TestButton = newButton('TestButton', 'Button', clicks2),
+	} })
+	T2.clearPrints(); T2.cmd('click TestButton')
+	check(#clicks2 == 0 and T2.out():find('in combat', 1, true) ~= nil,
+		'J: click in combat is refused with a message')
+end
+
+--------------------------------------------------------------------------------
+-- K: offline command queue
+--------------------------------------------------------------------------------
+do
+	local sv = { queue = {
+		'/cpbugfix state',
+		'/cpbugfix key PAD4',
+		'SetBinding("PAD4","CLICK Foo")',
+		'/console foo bar',
+		'/cpbugfix bogus',
+		42,
+	} }
+	local T, M = loadMod({ sv = sv, bindings = { PAD4 = 'CLICK CPEQButton' } })
+	T.fire('ADDON_LOADED', 'SomeOtherAddon')
+	check(#_G.CPBugFixDB.queue == 6,
+		'K: a foreign ADDON_LOADED does not run the queue')
+	T.clearPrints()
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local out = T.out()
+	check(out:find('CPBugFix state:', 1, true) ~= nil, 'K: queue runs state')
+	check(out:find('key PAD4 = CLICK CPEQButton', 1, true) ~= nil,
+		'K: queue runs key')
+	check(out:find('rejected SetBinding', 1, true) ~= nil,
+		'K: a non-/cpbugfix string is rejected')
+	check(out:find('rejected /console', 1, true) ~= nil,
+		'K: a foreign slash command is rejected')
+	check(out:find('command not allowed: bogus', 1, true) ~= nil,
+		'K: an unknown /cpbugfix command is rejected')
+	check(#_G.CPBugFixDB.queue == 0, 'K: the queue is emptied after the pass')
+	local log = _G.CPBugFixDB.queueLog
+	check(#log == 6, 'K: every queued entry is logged')
+	check(log[1].at == 100 and log[1].cmd == '/cpbugfix state'
+		and log[1].ok == true, 'K: a log entry carries at/cmd/ok')
+	check(log[3].ok == false and type(log[3].reason) == 'string',
+		'K: rejected entries log a reason')
+
+	local q = {}
+	for i = 1, 12 do q[i] = '/cpbugfix status' end
+	local seed = {}
+	for i = 1, 22 do seed[i] = { at = i, cmd = 'old' .. i } end
+	local T2, M2 = loadMod({ sv = { queue = q, queueLog = seed } })
+	T2.clearPrints()
+	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	check(#_G.CPBugFixDB.queueLog == 20, 'K: queueLog is capped at 20')
+	check(_G.CPBugFixDB.queueLog[1].cmd == 'old13',
+		'K: the oldest log entries are dropped first')
+	check(#T2.prints == 50, 'K: at most 10 queued commands are executed')
+	check(#_G.CPBugFixDB.queue == 0, 'K: an oversized queue is emptied too')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

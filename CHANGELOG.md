@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.4 - 2026-11-29
+
+- Add chat utility commands for fast in-game inspection/manipulation from the
+  calling session. Game behaviour is unchanged: no binding, CVar, macro or
+  ConsolePort setting is written.
+  - `/cpbugfix state` — one line: version, beats, PAD4/ALT-PAD4 actions,
+    CPEQButton macrotext (first 80 chars), bindMode/spell/item.
+  - `/cpbugfix key [key]` — `GetBindingAction(key)`, default PAD4.
+  - `/cpbugfix macro [name]` — `GetMacroIndexByName`/`GetMacroBody`, default CPEQ_Y.
+  - `/cpbugfix cpeq` — `diag.smart` summary, at most 5 lines.
+  - `/cpbugfix click <name>` — one `LeftButton` click only when `_G[name]` is a
+    Button/CheckButton and `InCombatLockdown()` is false; otherwise a rejection
+    message. No other frame or protected setting is touched.
+  - `/cpbugfix` with no argument still shows the status summary.
+- Refactor command handlers to return arrays of single-line strings. `emit` prints
+  them one line at a time; nothing wraps the global `print`.
+- Add the offline command queue: `CPBugFixDB.queue` holds up to 10 `/cpbugfix ...`
+  strings, run on the addon's own `ADDON_LOADED`. Only whitelisted commands are
+  accepted; the queue is emptied after the pass and `CPBugFixDB.queueLog` keeps
+  the last 20 `{ at, cmd, ok, reason }` entries.
+- README/AGENTS document the command list and the offline queue protocol.
+- Tests: 149 checks.
+
 ## 0.1.3 - 2026-11-29
 
 - Add liveness fields so a SavedVariables file alone shows whether the recorder

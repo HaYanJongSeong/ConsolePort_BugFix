@@ -25,7 +25,7 @@ ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 �
 
 `CPBugFixDB.diag` (최신 스냅샷만 유지, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.3`).
+- `version` — 이 애드온 버전(현재 `0.1.4`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -64,10 +64,45 @@ ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 �
 ## 명령
 
 ```
-/cpbugfix status   버전·기록 시각·세션·beats·오류 수·PAD4/유닛/hover 요약
-/cpbugfix dump     현재 스냅샷 요약(10줄 이내, beats/session 포함)
-/cpbugfix clear    diag 와 errors 초기화(사용자 요청 시)
+/cpbugfix                 인자 없음 = status 와 동일
+/cpbugfix state           한 줄: version, beats, PAD4/ALT-PAD4 액션,
+                          CPEQButton macrotext 앞 80자, bindMode/spell/item
+/cpbugfix key [키]        GetBindingAction(키) 결과(기본 PAD4)
+/cpbugfix macro [이름]    GetMacroIndexByName/GetMacroBody 결과(기본 CPEQ_Y)
+/cpbugfix cpeq            diag.smart 요약(최대 5줄)
+/cpbugfix click <버튼명>  _G[버튼명]이 버튼이고 전투 중이 아니면 LeftButton 1회.
+                          전투 중이면 거부 메시지. 다른 프레임·보호 설정 변경 없음.
+/cpbugfix status          버전·기록 시각·세션·beats·오류 수·PAD4/유닛/hover 요약
+/cpbugfix dump            현재 스냅샷 요약(10줄 이내, beats/session 포함)
+/cpbugfix clear           diag 와 errors 초기화(사용자 요청 시)
 ```
+
+`state`/`key`/`macro`/`cpeq`/`status`/`dump` 는 읽기 전용이다. `click` 만 유일한
+조작 명령이며 위 조건에서만 실행된다. 모든 클라이언트 읽기는 pcall·시크릿 가드를
+거친다. `SetBinding`/`SetCVar`/ConsolePort 설정은 어떤 명령에서도 호출하지 않는다.
+
+## 오프라인 명령 큐
+
+게임을 끈 상태에서 SavedVariables 파일에 명령을 넣어두면 다음 로그인(애드온 자신의
+`ADDON_LOADED`)에 자동으로 실행된다.
+
+```lua
+CPBugFixDB = CPBugFixDB or {}
+CPBugFixDB.queue = {
+  '/cpbugfix state',
+  '/cpbugfix key PAD4',
+  '/cpbugfix macro CPEQ_Y',
+  '/cpbugfix cpeq',
+}
+```
+
+- 최대 10개까지만 실행한다. 문자열이 아니거나 `/cpbugfix` 로 시작하지 않는 항목,
+  허용 목록(state/key/macro/cpeq/status/dump/click/clear) 밖의 명령은 거부한다.
+- 결과는 채팅에 한 줄씩 출력하고, 실행 후 `queue` 는 빈 배열로 비운다.
+- `CPBugFixDB.queueLog` 에 `{ at, cmd, ok, reason }` 를 최근 20개까지 남긴다.
+
+`click` 은 큐에서도 전투 중이면 거부된다. 큐는 로그인 시점에 한 번만 실행되므로
+재실행이 필요하면 다시 로그인한다.
 
 ## 저장 위치
 
@@ -81,7 +116,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=108 failed=0`.
+현재 기준: `passed=149 failed=0`.
 
 배포:
 
