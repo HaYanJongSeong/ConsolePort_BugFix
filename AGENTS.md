@@ -43,7 +43,8 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
    필요하다. `SetBinding`/CVar/기타 슬래시/전투 중 click 은 `ok=false` + `reason`.
    `/cpbugfix rpc` 는 상태만 읽는다.
 9. 개발 루프: `luajit -b ConsolePort_BugFix.lua /dev/null` → `luajit tests/bugfix.lua`
-   → `scripts/deploy.sh` → 저장소/설치본 `sha256sum` 일치 확인 → commit → push.
+   (기준 `passed=202 failed=0`, 줄어들지 말 것) → `scripts/deploy.sh` →
+   저장소/설치본 `sha256sum` 일치 확인 → commit → push.
 10. 강제 푸시·게임 실행·`/reload`·WTF 편집·ConsolePort 설정 변경 금지.
 11. 버전을 올릴 때 `.toc` 와 `M.Version` 을 함께 고치고 CHANGELOG 에 적는다.
 

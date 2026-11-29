@@ -165,7 +165,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=179 failed=0`.
+현재 기준: `passed=202 failed=0`.
 
 배포:
 
