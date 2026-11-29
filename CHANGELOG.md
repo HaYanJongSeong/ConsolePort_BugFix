@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.8 - 2026-11-30 (adopt order: file scope must not record first)
+
+- **P10 (Medium): `adoptSaved()` really adopts now.** The file scope used to run
+  `ensureSession()` / `record(true)`, which created `db.diag` (and, on a failing
+  read, `db.errors`) *before* the addon's own `ADDON_LOADED` merged the
+  SavedVariables. That merge only adopts keys that are still nil, so the
+  `diag` / `errors` / `queueLog` on disk were silently dropped on every load —
+  exactly the opposite of what the comment claimed ("merge, then normalize").
+- Fix: file scope now registers only (`ensureFrame()`); the bootstrap moved into
+  `initOnce()`, called from our own `ADDON_LOADED` right behind `adoptSaved()`
+  and guarded by `adopted` / `bootstrapped` so it can run exactly once. The
+  heartbeat `OnUpdate` poll is skipped until the bootstrap ran, so no path can
+  recreate `db.diag` before adoption.
+- `initOnce()` performs the per-load normalization *after* the merge: the adopted
+  `session` / `beats` belong to the previous load and are dropped, then
+  `ensureSession()` mints this load's session and resets `beats` to 0.
+- A repeated own `ADDON_LOADED` still forces a snapshot (documented behaviour)
+  but never mints a second session or duplicates adopted data.
+- `queue` / `rpc` handling is untouched: the offline queue still runs in the
+  same `ADDON_LOADED` pass, after adoption.
+- Tests: new section P (file scope writes nothing, saved `diag`/`errors`/
+  `queueLog` adopted, `initOnce` idempotent, heartbeat lands in the global) and
+  section N updated for the adopted `diag` — `passed=224 failed=0` (0.1.7의 202).
+
 ## 0.1.7 - 2026-11-29 (event registration guard)
 
 - All three `RegisterEvent` calls now go through a local `RegisterEventSafe`

@@ -179,7 +179,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.7', 'A: module loaded, version 0.1.7')
+	check(M ~= nil and M.Version == '0.1.8', 'A: module loaded, version 0.1.8')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -191,7 +191,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.7', 'A: diag.version is 0.1.7')
+	check(d.version == '0.1.8', 'A: diag.version is 0.1.8')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -599,7 +599,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.7', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.8', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -640,7 +640,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.7', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.8', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -863,7 +863,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.7', 'M: code version is 0.1.7')
+	check(M ~= nil and M.Version == '0.1.8', 'M: code version is 0.1.8')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -914,10 +914,16 @@ do
 		'N: the queue pass is logged in the adopted table')
 	check(g.rpcResult ~= nil and g.rpcResult.id == 'n1',
 		'N: the saved rpc request was adopted and processed')
+	check(g.diag == seed.diag, 'N: the saved diag table itself is adopted (P10)')
+	check(g.diag.marker == 'stale snapshot',
+		'N: the saved snapshot survives adoption -- file scope no longer pre-creates diag')
 	check(type(g.diag) == 'table' and type(g.diag.session) == 'string'
 		and g.diag.beats == 0 and g.diag.at == 100,
 		'N: normalization after the merge rebuilds the live snapshot')
-	check(g.diag.marker == nil, 'N: the stale snapshot is replaced, not merged')
+	check(g.diag.session:find('^100%-......$') ~= nil,
+		'N: the adopted session is replaced by a per-load session')
+	check(type(g.errors) == 'table' and #g.errors == 1,
+		'N: the saved errors are adopted, not dropped by a pre-created table')
 
 	-- Proof the addon writes into the global table: a heartbeat lands there.
 	local before = g.diag.beats or 0
@@ -937,8 +943,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.7',
-		'O1: file scope completed despite a rejected event (version 0.1.7)')
+	check(M ~= nil and M.Version == '0.1.8',
+		'O1: file scope completed despite a rejected event (version 0.1.8)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -957,7 +963,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.7',
+	check(M2 ~= nil and M2.Version == '0.1.8',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -971,6 +977,76 @@ do
 		'O2: /cpbugfix status exposes eventsSkipped=1')
 end
 
+
+--------------------------------------------------------------------------------
+-- P: 0.1.8 -- file scope must not write before adoption (P10 regression) ------
+-- Before 0.1.8 the file scope ran ensureSession()/record(true), which created
+-- db.diag (and, on a failing read, db.errors) BEFORE adoptSaved(). That merge
+-- only adopts keys that are still nil, so the diag/errors/queueLog stored on
+-- disk were ignored on every load. Now nothing is written until our own
+-- ADDON_LOADED has adopted the file table, and the bootstrap runs once.
+--------------------------------------------------------------------------------
+do
+	local seed = {
+		diag = { at = 1, session = '999-abcdef', beats = 7,
+			marker = 'from the previous session' },
+		errors = { { at = 1, msg = 'old error' } },
+		queueLog = { { at = 1, cmd = 'old1', ok = true } },
+		keepMe = 'inherited',
+	}
+	local T, M = loadMod({ sv = seed })
+
+	-- File scope: registration only. The parsed table is still the global and
+	-- our table has no diag/errors/queueLog of its own yet.
+	check(rawget(_G, 'CPBugFixDB') == seed,
+		'P: file scope leaves the parsed SavedVariables table alone')
+	check(M.GetDiag() == nil,
+		'P: file scope does not pre-create db.diag (the P10 root cause)')
+	check(M.GetDB().errors == nil and M.GetDB().queueLog == nil,
+		'P: file scope does not pre-create db.errors / db.queueLog')
+	check(seed.diag.at == 1 and seed.diag.beats == 7
+		and seed.diag.session == '999-abcdef',
+		'P: file scope wrote nothing into the saved diag')
+
+	T.fire('ADDON_LOADED', 'SomeOtherAddon')
+	check(M.GetDiag() == nil,
+		'P: a foreign ADDON_LOADED does not bootstrap the recorder')
+
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local g = rawget(_G, 'CPBugFixDB')
+	check(g == M.GetDB(), 'P: the global is our table after adoption')
+	check(M.GetDiag() == seed.diag,
+		'P: the saved diag table is adopted as-is (nil-key merge works)')
+	check(g.diag.marker == 'from the previous session',
+		'P: the saved diag content reaches db (it was dropped before 0.1.8)')
+	check(g.diag.at == 100, 'P: the live snapshot is refreshed on top of it')
+	check(type(g.diag.session) == 'string'
+		and g.diag.session:find('^100%-......$') ~= nil,
+		'P: the adopted session is normalized to a per-load session')
+	check(g.diag.beats == 0, 'P: adopted beats are reset for this load')
+	check(#g.errors == 1 and g.errors[1].msg == 'old error',
+		'P: the saved errors are adopted')
+	check(#g.queueLog == 1 and g.queueLog[1].cmd == 'old1',
+		'P: the saved queueLog is adopted')
+	check(g.keepMe == 'inherited', 'P: unrelated saved keys are adopted')
+
+	-- Idempotence: a repeated own ADDON_LOADED must not run the bootstrap
+	-- twice (a second session code would break the per-load identity).
+	local session = g.diag.session
+	stub.now = 300
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	check(g.diag.session == session, 'P: initOnce is idempotent (one session)')
+	check(g.diag.at == 300, 'P: a repeated own ADDON_LOADED still records')
+	check(g.diag.beats == 0 and #g.errors == 1 and #g.queueLog == 1,
+		'P: a repeated own ADDON_LOADED does not duplicate adopted data')
+
+	-- The heartbeat writes into the adopted table, not an orphan.
+	T.update(2.5)
+	check(g.diag.beats == 1,
+		'P: the heartbeat starts only after adoption and lands in the global')
+	check(rawget(_G, 'CPBugFixDB') == g,
+		'P: the global is still our table after the heartbeat')
+end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))
 if failed > 0 then os.exit(1) end

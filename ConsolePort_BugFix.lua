@@ -25,7 +25,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.7'
+M.Version = '0.1.8'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -71,10 +71,21 @@ local UNITS = { 'target', 'softenemy', 'softfriend', 'softinteract', 'mouseover'
 local db = {}
 _G.CPBugFixDB = db
 
+-- 0.1.8: set by adoptSaved(), read by initOnce() and the OnUpdate poll.
+-- Nothing writes into `db` before this is true, so the nil-key merge below is
+-- the first thing that ever touches a SavedVariables key.
+local adopted = false
+
 -- Merge the client-loaded SavedVariables into OUR table, then put our table
 -- back as the global so the client saves the table this addon writes to.
--- `db` is never reassigned: every function below closes over it. The
--- normalization runs AFTER the merge so a stale saved value cannot survive it.
+-- `db` is never reassigned: every function below closes over it.
+-- ORDER (0.1.8, P10): db.diag / db.errors / db.queueLog are still nil here --
+-- ensureSession() and record() were moved out of file scope into initOnce(),
+-- which runs from our own ADDON_LOADED only after this function returns. So
+-- the merge really adopts what is on disk, and THEN the normalization runs, so
+-- a stale saved value cannot survive it either. Before 0.1.8 the file scope
+-- recorded first, the nil-key merge found every key already filled, and every
+-- stored value was silently dropped on each load.
 local function adoptSaved()
 	local saved = rawget(_G, 'CPBugFixDB')
 	if type(saved) == 'table' and saved ~= db then
@@ -87,6 +98,9 @@ local function adoptSaved()
 	if type(db.errors) ~= 'table' then db.errors = {} end
 	if type(db.queue) ~= 'table' then db.queue = {} end
 	if type(db.queueLog) ~= 'table' then db.queueLog = {} end
+	-- Adopted at last: the merge above really saw nil keys. The per-load
+	-- identity (session/beats) is normalized in initOnce(), which runs once.
+	adopted = true
 end
 
 local function now()
@@ -506,6 +520,29 @@ local function record(forceHover)
 	snapshotSmart()
 	snapshotHover(forceHover == true)
 	return d
+end
+
+-- 0.1.8 -- BOOTSTRAP (initOnce) ---------------------------------------------
+-- The first session/snapshot is written here, not at file scope: recording at
+-- file scope created db.diag (and, on a failing read, db.errors) BEFORE
+-- adoptSaved() ran, and that merge only adopts keys that are still nil -- so
+-- the diag/errors/queueLog on disk were ignored on every load (P10).
+-- initOnce() is called from our own ADDON_LOADED right behind adoptSaved() and
+-- is idempotent, so the heartbeat, PLAYER_LOGIN and PLAYER_ENTERING_WORLD
+-- paths can never run the bootstrap twice.
+local bootstrapped = false
+
+local function initOnce()
+	if bootstrapped or not adopted then return end
+	-- Per-load normalization runs AFTER the merge: an adopted session/beats
+	-- describe the PREVIOUS load, so they are dropped here and ensureSession()
+	-- rebuilds them for this load. Guarded by `bootstrapped`, so a later
+	-- ADDON_LOADED / login / PEW pass can never mint a second session.
+	db.diag.session = nil
+	db.diag.beats = nil
+	ensureSession()
+	record(true)
+	bootstrapped = true
 end
 
 --------------------------------------------------------------------------------
@@ -953,7 +990,13 @@ local function handleEvent(_, event, arg1)
 			-- values into OUR table and point the global back at it BEFORE any
 			-- record / queue / rpc work runs on top of them.
 			adoptSaved()
-			record(true)
+			if bootstrapped then
+				-- Not the first pass: the bootstrap already ran, but our own
+				-- ADDON_LOADED still forces a snapshot (design: forced record).
+				record(true)
+			else
+				initOnce()
+			end
 			queueRun()
 			rpcRun()
 		end
@@ -1034,6 +1077,9 @@ local function ensureFrame()
 	local elapsed = 0
 	local heartbeat = 0
 	frame:SetScript('OnUpdate', function(_, dt)
+		-- 0.1.8: no write reaches `db` before initOnce() has adopted the file
+		-- table -- a pre-adoption poll would recreate db.diag and reopen P10.
+		if not bootstrapped then return end
 		local delta = tonumber(dt) or 0
 		elapsed = elapsed + delta
 		heartbeat = heartbeat + delta
@@ -1070,10 +1116,12 @@ end
 -- through RegisterEventSafe() (0.1.7) because a throw here would abort file
 -- scope before ensureSession()/record() ran.
 ensureFrame()
--- Create session/beats before the first snapshot, then write once so the
--- SavedVariables file always exists from load.
-ensureSession()
-record(true)
+-- 0.1.8 (P10): ensureSession() / record(true) used to run here. They are now
+-- initOnce(), called from our own ADDON_LOADED after adoptSaved(), because a
+-- file-scope record created db.diag first and made the nil-key merge skip the
+-- stored diag/errors/queueLog on every load. Registration itself stays at file
+-- scope: a handler cannot run before its event is registered, and a throw here
+-- would abort file scope before the bootstrap ran.
 
 M.Snapshot = function() return snapshot() end
 M.SnapshotHover = function(force) snapshotHover(force) end
@@ -1081,4 +1129,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.7'
+M.Version = '0.1.8'

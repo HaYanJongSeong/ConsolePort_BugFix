@@ -54,8 +54,9 @@ CPBugFixDB = {
 
 | 시점 | 동작 |
 | --- | --- |
-| 파일 로드 직후 | 세션 생성 + 스냅샷 1회 + hover 강제 (SV 파일이 항상 존재) |
-| 자신의 `ADDON_LOADED` | 강제 스냅샷 + hover 강제 |
+| 파일 로드 직후 | 등록만 (`ensureFrame()`). 기록 금지 — 0.1.8(P10) |
+| 자신의 `ADDON_LOADED` | `adoptSaved()` → `initOnce()`(세션 생성 + 스냅샷 1회 + hover 강제, 중복 실행 방지) → 큐·RPC |
+| 그 이후 강제 기록 | `PLAYER_LOGIN`, 세션 첫 `PLAYER_ENTERING_WORLD` |
 | `PLAYER_LOGIN` | 강제 스냅샷 + hover 강제 |
 | 세션 첫 `PLAYER_ENTERING_WORLD` | 강제 스냅샷 + hover 강제 |
 | 이후 `PLAYER_ENTERING_WORLD` | 기록하지 않음 |

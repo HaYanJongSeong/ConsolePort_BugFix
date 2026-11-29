@@ -55,8 +55,9 @@ ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 �
 
 ## 기록 시점
 
-- 강제 기록(값 비교 없음): 파일 로드 직후, 애드온 자신의 `ADDON_LOADED`,
-  `PLAYER_LOGIN`, 세션 첫 `PLAYER_ENTERING_WORLD`(로그인·`/reload` 직후).
+- 강제 기록(값 비교 없음): 애드온 자신의 `ADDON_LOADED`(`adoptSaved()` 직후,
+  0.1.8 — 파일 스코프는 등록만 하고 기록하지 않는다), `PLAYER_LOGIN`,
+  세션 첫 `PLAYER_ENTERING_WORLD`(로그인·`/reload` 직후).
 - 2초마다: `beats` +1 후 **무조건** 전체 스냅샷과 `smart`, `savedAt` 을 다시 쓴다
   (하트비트 때문에 어차피 값이 바뀌므로 비교하지 않는다).
 - hover 는 별도 0.25초 폴링에서 **값이 바뀐 키만** 기록한다.
@@ -165,7 +166,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=202 failed=0`.
+현재 기준: `passed=224 failed=0`.
 
 배포:
 
