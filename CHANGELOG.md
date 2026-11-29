@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.3 - 2026-11-29
+
+- Add liveness fields so a SavedVariables file alone shows whether the recorder
+  is loaded and writing right now:
+  - `diag.session` — one `"<time()>-<6 chars>"` identifier per load.
+  - `diag.beats` — counter incremented by the 2 s heartbeat.
+  - `diag.version` — own addon version; `diag.savedAt` — last write time.
+- The 2 s poll now bumps `beats` and rewrites the full snapshot and `smart`
+  unconditionally (no value comparison), so `savedAt`/`beats` advance while the
+  addon is alive. hover keeps its 0.25 s change-only polling.
+- Extend `diag.smart` (all pcall/secret guarded, read-only):
+  - `button` also records `macroItem1`/`macroSpell1` attributes.
+  - new `binding` table: `pad4`, `altPad4`, `set` (`GetCurrentBindingSet()`);
+    flat `bindPAD4`/`bindAltPAD4` mirrors kept for compatibility.
+- `diag.smart` is rewritten on every heartbeat instead of only on change.
+- `/cpbugfix status` and `dump` show `beats`/`session`.
+- README documents the filename/global mismatch (`ConsolePort_BugFix.lua` file
+  vs `CPBugFixDB` SavedVariables global) and the liveness check.
+- Tests: 108 checks.
+
+## 0.1.2 - 2026-11-29
+
+- Group under ConsolePort: `## RequiredDeps: ConsolePort` added to the toc.
+
 ## 0.1.1 - 2026-11-29
 
 - Add read-only `CPBugFixDB.diag.smart`: `CPEQ` version/castmode/bindingKey/step,

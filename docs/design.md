@@ -4,20 +4,36 @@
 
 ConsolePort 계열 애드온을 쓰는 환경에서, 채팅 명령 없이도 SavedVariables 파일만
 열어 최신 상태를 확인할 수 있게 한다. 기록은 별도 애드온으로 분리해 필요 없을 때
-애드온 목록에서 끄면 완전히 멈추게 한다.
+애드온 목록에서 끄면 완전히 멈추게 한다. `## RequiredDeps: ConsolePort` 로
+ConsolePort 뒤에 로드된다.
 
 ## 저장 구조
 
-`SavedVariables: CPBugFixDB` (계정 공통, 캐릭터별 아님):
+`SavedVariables: CPBugFixDB` (계정 공통, 캐릭터별 아님). 파일명은
+`ConsolePort_BugFix.lua` 이지만 전역/SV 이름은 `CPBugFixDB` 인 불일치가 있다.
 
 ```
 CPBugFixDB = {
   diag = {
-    at = <number>,
+    version = <string>,          -- own addon version, e.g. '0.1.3'
+    savedAt = <number>,          -- last write time()
+    at = <number>,               -- alias of savedAt (backward compat)
+    session = '<time>-<6chars>', -- one per load
+    beats = <number>,            -- +1 per 2 s heartbeat
     loadedAddons = { [addonName] = { loaded = <bool>, version = <string|nil> } },
     bindings = { PAD1..PAD8, ALT-PAD4, ALT-PAD2, PAD4, PAD2 = <string|false> },
     units = { target, targetHostile, softenemy, softfriend, softinteract, mouseover = <bool> },
     hover = { frame, foci, parentChain, tooltip = <string|false> },
+    smart = {
+      cpeq = { version, castmode, bindingKey, step } | false,
+      button = { type, step, macrotext, macroItem1, macroSpell1, shown, enabled, name } | false,
+      clearButton = { ... } | false,
+      binding = { pad4, altPad4, set },
+      db = { mode, castmode, anchor, bindMode, bind, spellName, spellId, item, xhair } | false,
+      bindPAD4, bindAltPAD4,      -- mirrors of binding.pad4/altPad4
+      inCombat = <bool>,
+    },
+    smartAt = <number>,
   },
   errors = { { at = <number>, msg = <string> }, ... up to 5 },
 }
@@ -28,15 +44,22 @@ CPBugFixDB = {
 - `false` 는 "값을 읽을 수 없음/없음"을 뜻하며, Lua 가 `nil` 을 저장하지 않기 때문에
   키를 항상 파일에 남기려고 쓴다.
 
+## 생존 판별
+
+`session` 과 `beats` 는 디스크의 SV 파일만으로 "지금 기록 중인지"를 판별하기 위한
+값이다. 2초 하트비트가 `beats` 를 올리고 `savedAt`/스냅샷을 무조건 다시 쓰므로,
+파일을 두 번 읽어 `beats` 가 증가하면 살아 있는 기록이다.
+
 ## 시점
 
 | 시점 | 동작 |
 | --- | --- |
-| 파일 로드 직후 | 스냅샷 1회 + hover 강제 기록 (SV 파일이 항상 존재) |
+| 파일 로드 직후 | 세션 생성 + 스냅샷 1회 + hover 강제 (SV 파일이 항상 존재) |
 | 자신의 `ADDON_LOADED` | 강제 스냅샷 + hover 강제 |
 | `PLAYER_LOGIN` | 강제 스냅샷 + hover 강제 |
 | 세션 첫 `PLAYER_ENTERING_WORLD` | 강제 스냅샷 + hover 강제 |
 | 이후 `PLAYER_ENTERING_WORLD` | 기록하지 않음 |
+| 2초 하트비트 | `beats` +1, 스냅샷·`smart`·`savedAt` 무조건 재기록 |
 | 0.25초 OnUpdate | hover 4키 중 변경된 키만 기록 |
 
 ## 안전성
@@ -52,6 +75,8 @@ CPBugFixDB = {
 
 - ConsolePort_SmartExtraButton 안에 유지: 기록이 필요 없는 사용자도 항상 기록하게
   되므로 분리했다.
-- `RequiredDeps: ConsolePort`: 기록기는 ConsolePort 없이도 로드되어야 하므로 두지
-  않았다(단독 로드).
+- `RequiredDeps` 없음: 0.1.2 에서 ConsolePort 뒤에 묶기 위해
+  `RequiredDeps: ConsolePort` 로 바꿨다.
 - 히스토리 배열: SV 파일 크기와 병합 비용 때문에 최신 값만 남긴다.
+- smart 서명 비교 후 조건부 쓰기: 하트비트가 매 2초 값을 바꾸므로 이득이 없어
+  무조건 쓰기로 바꿨다.

@@ -9,8 +9,9 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
 ## 파일
 
 - `ConsolePort_BugFix.toc` — Interface `120105, 120107, 16001`, `SavedVariables: CPBugFixDB`,
-  `IconTexture`, 파일 목록. `RequiredDeps` 없음(단독 로드).
-- `ConsolePort_BugFix.lua` — 기록 로직 전체.
+  `IconTexture`, 파일 목록. `RequiredDeps: ConsolePort` 로 ConsolePort 뒤에 로드.
+- `ConsolePort_BugFix.lua` — 기록 로직 전체 (`diag.beats`/`diag.session` 하트비트 포함).
+  SV 전역명은 파일명과 달리 `CPBugFixDB` 다.
 - `tests/bugfix.lua` — 게임 없이 도는 스텁 하네스.
 - `scripts/deploy.sh` — 테스트 → 백업 → 복사 → sha256 검증.
 - `docs/design.md` — 필드·시점 결정.
@@ -23,6 +24,7 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
 3. 프레임을 만들거나 수정·훅하지 않는다. 이벤트용 `CPBugFixEvents` 프레임 1개만 허용.
 4. `SetBinding`, `SetCVar`, `SetAttribute`, `RunMacro` 등 쓰기 API를 추가하지 않는다.
 5. 필드는 최신 값만 유지한다(히스토리 배열 금지). `errors` 만 5개 상한.
+   `beats` 는 2초마다 증가하는 카운터, `session` 은 로드당 1회 생성한다.
 6. 개발 루프: `luajit -b ConsolePort_BugFix.lua /dev/null` → `luajit tests/bugfix.lua`
    → `scripts/deploy.sh` → 저장소/설치본 `sha256sum` 일치 확인 → commit → push.
 7. 강제 푸시·게임 실행·`/reload`·WTF 편집·ConsolePort 설정 변경 금지.

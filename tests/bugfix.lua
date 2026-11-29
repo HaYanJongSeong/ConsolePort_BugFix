@@ -46,6 +46,10 @@ local function resetGlobals(opts)
 		if stub.bindingThrow then error('bind boom') end
 		return (stub.bindings or {})[key]
 	end
+	_G.GetCurrentBindingSet = function()
+		if stub.bindingSetThrow then error('set boom') end
+		return stub.bindingSet
+	end
 	_G.UnitExists = function(unit)
 		if stub.unitThrow then error('unit boom') end
 		return (stub.units or {})[unit] == true
@@ -85,6 +89,8 @@ local function loadMod(opts)
 		opts.versions, opts.bindings, opts.units
 	stub.hostile = opts.hostile
 	stub.bindingThrow = opts.bindingThrow
+	stub.bindingSet = opts.bindingSet
+	stub.bindingSetThrow = opts.bindingSetThrow
 	local frames = {}
 	local scripts = {}
 	_G.CreateFrame = function(kind, name)
@@ -125,7 +131,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.2', 'A: module loaded, version 0.1.2')
+	check(M ~= nil and M.Version == '0.1.3', 'A: module loaded, version 0.1.3')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -137,6 +143,12 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
+	check(d.version == '0.1.3', 'A: diag.version is 0.1.3')
+	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
+	check(type(d.session) == 'string' and #d.session == 10,
+		'A: diag.session is "<time>-<6 chars>"')
+	check(d.session:find('^100%-......$') ~= nil, 'A: diag.session embeds time() and 6 chars')
+	check(d.beats == 0, 'A: diag.beats starts at 0 at load')
 	check(type(d.loadedAddons) == 'table', 'A: loadedAddons exists')
 	check(d.loadedAddons.ConsolePort.loaded == true
 		and d.loadedAddons.ConsolePort.version == '1.2.3',
@@ -325,6 +337,8 @@ do
 			if key == 'type' then return attrs.type end
 			if key == 'step' then return attrs.step end
 			if key == 'macrotext' then return attrs.macrotext end
+			if key == 'macroItem1' then return attrs.macroItem1 end
+			if key == 'macroSpell1' then return attrs.macroSpell1 end
 			return nil
 		end
 		function b:IsShown() return attrs.shown end
@@ -341,8 +355,11 @@ do
 	check(d.smart.button == false, 'G: absent CPEQButton -> smart.button=false')
 	check(d.smart.clearButton == false, 'G: absent CPEQClearButton -> smart.clearButton=false')
 	check(d.smart.db == false, 'G: absent CPEQDB -> smart.db=false')
-	check(d.smart.bindPAD4 == false and d.smart.bindAltPAD4 == false,
-		'G: missing binding actions are false')
+	check(d.smart.binding == nil or type(d.smart.binding) == 'table',
+		'G: smart.binding table exists')
+	check(d.smart.binding and d.smart.binding.pad4 == false
+		and d.smart.binding.altPad4 == false and d.smart.binding.set == false,
+		'G: absent binding APIs -> binding fields false')
 	check(d.smart.inCombat == false, 'G: InCombatLockdown read as false')
 	check(type(d.smartAt) == 'number', 'G: smartAt timestamp recorded')
 
@@ -361,11 +378,13 @@ do
 	local T2, M2 = loadMod({
 		cpeq = api,
 		button = newButton('CPEQButton', { type = 'macro', step = 1,
-			macrotext = longMacro, shown = true, enabled = false }),
+			macrotext = longMacro, macroItem1 = 'item:6948',
+			macroSpell1 = 'spell:133', shown = true, enabled = false }),
 		clearButton = newButton('CPEQClearButton', { type = 'macro', step = 2,
 			macrotext = '/cast Clear', shown = false, enabled = true }),
 		cpeqdb = cpeqdb,
 		bindings = { PAD4 = 'CLICK CPEQButton', ['ALT-PAD4'] = 'CLICK CPEQButton' },
+		bindingSet = 2,
 		inCombat = true,
 	})
 	local s = _G.CPBugFixDB.diag.smart
@@ -379,6 +398,8 @@ do
 		'G: macrotext clipped to 200 chars')
 	check(s.button.shown == true and s.button.enabled == false,
 		'G: button shown/enabled recorded')
+	check(s.button.macroItem1 == 'item:6948' and s.button.macroSpell1 == 'spell:133',
+		'G: button macroItem1/macroSpell1 recorded')
 	check(s.button.name == 'CPEQButton', 'G: button name recorded')
 	check(s.clearButton.type == 'macro' and s.clearButton.name == 'CPEQClearButton',
 		'G: clear button summarised the same way')
@@ -389,8 +410,11 @@ do
 		'G: CPEQDB spell name/id read')
 	check(s.db.item == 'QuestItem' and s.db.xhair == true,
 		'G: CPEQDB item/xhair read')
+	check(s.binding.pad4 == 'CLICK CPEQButton' and s.binding.altPad4 == 'CLICK CPEQButton',
+		'G: binding PAD4 / ALT-PAD4 actions read')
+	check(s.binding.set == 2, 'G: GetCurrentBindingSet recorded')
 	check(s.bindPAD4 == 'CLICK CPEQButton' and s.bindAltPAD4 == 'CLICK CPEQButton',
-		'G: PAD4 / ALT-PAD4 actions read')
+		'G: flat binding mirrors kept for compatibility')
 	check(s.inCombat == true, 'G: in-combat state read')
 
 	-- G3: a secret macrotext is dropped.
@@ -405,25 +429,36 @@ do
 	check(_G.CPBugFixDB.diag.smart.button.macrotext == false,
 		'G: a secret macrotext is ignored')
 
-	-- G4: only changed values are rewritten on the 2 s poll.
+	-- G4: the 2 s poll always rewrites smart (heartbeat bumps at the same tick)
+	-- and the beats counter increases even when no diagnostic value changed.
 	local dbT = { mode = 'item', castmode = 'soft' }
-	local T4, M4 = loadMod({ cpeq = api, cpeqdb = dbT })
+	local T4, M4 = loadMod({ cpeq = api, cpeqdb = dbT, bindingSet = 3 })
 	local d4 = _G.CPBugFixDB.diag
 	local first = d4.smart
+	local session = d4.session
+	local savedAt = d4.savedAt
 	check(first.db.mode == 'item', 'G: initial smart snapshot stored')
-	M4.SnapshotSmart(false)
-	check(d4.smart == first, 'G: unchanged poll does not rewrite smart')
-	dbT.mode = 'spell'
-	M4.SnapshotSmart(false)
-	check(d4.smart ~= first and d4.smart.db.mode == 'spell',
-		'G: a changed CPEQDB value rewrites smart')
+	check(d4.beats == 0, 'G: beats 0 before the first heartbeat')
+	T4.update(1.9)
+	check(d4.smart == first and d4.beats == 0,
+		'G: under 2 s nothing is rewritten and beats stay 0')
+	M4.SnapshotSmart()
+	check(d4.smart ~= first and d4.smart.db.mode == 'item',
+		'G: a direct snapshot rewrites even unchanged values')
 	local second = d4.smart
-	T4.update(1.0)
-	check(d4.smart == second, 'G: under 2 s the poll does not rewrite smart')
-	dbT.mode = 'item'
-	T4.update(1.1)
-	check(d4.smart ~= second and d4.smart.db.mode == 'item',
-		'G: the 2 s poll picks up a change once')
+	stub.now = 160
+	T4.update(0.2)
+	check(d4.beats == 1, 'G: 2 s heartbeat increments beats once')
+	check(d4.smart ~= second, 'G: heartbeat rewrites smart unconditionally')
+	check(d4.savedAt ~= savedAt, 'G: heartbeat refreshes savedAt')
+	local third = d4.smart
+	T4.update(2.0)
+	check(d4.beats == 2 and d4.smart ~= third,
+		'G: every 2 s tick writes again without value changes')
+	check(d4.session == session, 'G: diag.session stays fixed for the load')
+	dbT.mode = 'spell'
+	T4.update(2.0)
+	check(d4.smart.db.mode == 'spell', 'G: the poll still picks up changed CPEQDB')
 
 	-- G5: dump carries one smart= line.
 	local T5, M5 = loadMod({ cpeq = api, cpeqdb = cpeqdb })
@@ -431,6 +466,47 @@ do
 	local out = T5.prints[#T5.prints] or ''
 	check(out:find('smart=', 1, true) ~= nil and out:find('cpeq=0.7.0', 1, true) ~= nil,
 		'G: /cpbugfix dump shows a smart= summary line')
+	check(out:find('beats=', 1, true) ~= nil and out:find('session=', 1, true) ~= nil,
+		'G: /cpbugfix dump shows beats and session')
+end
+
+--------------------------------------------------------------------------------
+-- H: heartbeat / session liveness fields
+--------------------------------------------------------------------------------
+do
+	local T, M = loadMod({})
+	local d = _G.CPBugFixDB.diag
+	check(d.beats == 0 and type(d.session) == 'string',
+		'H: beats and session at load')
+	local s1 = d.session
+
+	-- No writes before 2 s.
+	stub.now = 200
+	T.update(1.0)
+	check(d.beats == 0 and d.savedAt == 100, 'H: no beat before 2 s')
+	T.update(1.0)
+	check(d.beats == 1 and d.savedAt == 200, 'H: first beat at 2 s, savedAt refreshed')
+	check(d.session == s1, 'H: session does not change per beat')
+
+	T.update(2.0)
+	check(d.beats == 2, 'H: beat count accumulates')
+	T.update(4.0)
+	check(d.beats == 4, 'H: a multi-second delta counts whole beats')
+	check(#_G.CPBugFixDB.errors == 0, 'H: heartbeat writes no errors')
+
+	-- A second load gets a new session identifier.
+	local T2, M2 = loadMod({})
+	local s2 = _G.CPBugFixDB.diag.session
+	check(type(s2) == 'string' and s2 ~= s1, 'H: a new load starts a new session')
+	check(_G.CPBugFixDB.diag.beats == 0, 'H: a new load resets beats')
+
+	-- Secret session-like values never leak: GetCurrentBindingSet secret -> false.
+	local T3, M3 = loadMod({
+		bindingSet = 'HIDDEN',
+		isSecret = function(v) return v == 'HIDDEN' end,
+	})
+	check(_G.CPBugFixDB.diag.smart.binding.set == false,
+		'H: a secret GetCurrentBindingSet is dropped')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

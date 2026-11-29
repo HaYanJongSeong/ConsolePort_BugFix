@@ -8,6 +8,8 @@
 --
 -- SavedVariables: CPBugFixDB (account-wide)
 --   CPBugFixDB.diag   = newest snapshot only (no history array)
+--                        + session/beats heartbeat so a fresh file proves the
+--                          addon is actually loaded and writing right now
 --   CPBugFixDB.errors = last 5 { at, msg } entries from this addon's own pcall
 --                       failures
 --
@@ -16,12 +18,13 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.2'
+M.Version = '0.1.3'
 
 local MAX_ERRORS = 5
+local HEARTBEAT_SECONDS = 2
+local SESSION_CODE_LEN = 6
 local HOVER_FOCI_MAX = 5
 local HOVER_POLL_SECONDS = 0.25
-local SMART_POLL_SECONDS = 2
 local SMART_MACRO_MAX = 200
 local SMART_DUMP_MACRO_MAX = 60
 
@@ -62,6 +65,48 @@ local function now()
 		if ok and type(v) == 'number' then return v end
 	end
 	return nil
+end
+
+-- Always return the diag table, creating it when absent (e.g. after /cpbugfix clear).
+local function ensureDiag()
+	local d = db.diag
+	if type(d) ~= 'table' then
+		d = {}
+		db.diag = d
+	end
+	return d
+end
+
+-- Six-character code for diag.session. math.random is pcall guarded so a
+-- restricted global cannot abort load; the fallback is time-derived.
+local function randomCode(n)
+	local chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
+	local out = {}
+	local rnd = rawget(_G, 'math')
+	rnd = type(rnd) == 'table' and rnd.random or nil
+	local seed = now() or 0
+	for i = 1, n do
+		local idx
+		if type(rnd) == 'function' then
+			local ok, v = pcall(rnd, 1, #chars)
+			if ok and type(v) == 'number' then idx = v end
+		end
+		idx = idx or (((seed + i * 7) % #chars) + 1)
+		out[i] = chars:sub(idx, idx)
+	end
+	return table.concat(out)
+end
+
+-- diag.session is created once per load; diag.beats starts at 0 and is bumped
+-- by the 2 s heartbeat. Together they let a reader tell a live recorder from a
+-- stale SavedVariables file.
+local function ensureSession()
+	local d = ensureDiag()
+	if type(d.session) ~= 'string' or d.session == '' then
+		d.session = tostring(now() or 0) .. '-' .. randomCode(SESSION_CODE_LEN)
+	end
+	if type(d.beats) ~= 'number' then d.beats = 0 end
+	return d
 end
 
 -- A value may come back as a "secret" in restricted contexts. Such values are
@@ -249,11 +294,7 @@ local function writeChanged(h, key, value)
 end
 
 local function snapshotHover(force)
-	local d = db.diag
-	if type(d) ~= 'table' then
-		d = {}
-		db.diag = d
-	end
+	local d = ensureDiag()
 	local h = d.hover
 	if type(h) ~= 'table' then
 		h = {}
@@ -314,6 +355,8 @@ local function buttonSummary(btn)
 	out.type = attrValue(btn, 'type')
 	out.step = attrValue(btn, 'step')
 	out.macrotext = attrValue(btn, 'macrotext')
+	out.macroItem1 = attrValue(btn, 'macroItem1')
+	out.macroSpell1 = attrValue(btn, 'macroSpell1')
 	out.shown = readBool(btn.IsShown, btn)
 	out.enabled = readBool(btn.IsEnabled, btn)
 	out.name = readText(btn.GetName, btn) or false
@@ -368,67 +411,54 @@ local function cpeqDBSummary()
 	return out
 end
 
+-- Binding view for the CPEQ button, read-only.
+local function bindingSummary()
+	local out = {}
+	out.pad4 = readText(rawget(_G, 'GetBindingAction'), 'PAD4') or false
+	out.altPad4 = readText(rawget(_G, 'GetBindingAction'), 'ALT-PAD4') or false
+	local ok, v = safeCall(rawget(_G, 'GetCurrentBindingSet'))
+	if not ok or not readable(v) then
+		out.set = false
+	else
+		local tv = type(v)
+		out.set = (tv == 'number' or tv == 'string') and v or false
+	end
+	return out
+end
+
 local function buildSmart()
 	local s = {}
 	s.cpeq = cpeqSummary()
 	s.button = buttonSummary(rawget(_G, 'CPEQButton'))
 	s.clearButton = buttonSummary(rawget(_G, 'CPEQClearButton'))
+	s.binding = bindingSummary()
 	s.db = cpeqDBSummary()
-	s.bindPAD4 = readText(rawget(_G, 'GetBindingAction'), 'PAD4') or false
-	s.bindAltPAD4 = readText(rawget(_G, 'GetBindingAction'), 'ALT-PAD4') or false
+	-- Flat mirrors kept for older readers of diag.smart.
+	s.bindPAD4 = s.binding.pad4
+	s.bindAltPAD4 = s.binding.altPad4
 	s.inCombat = readBool(rawget(_G, 'InCombatLockdown'))
 	return s
 end
 
-local function flat(v)
-	if v == nil or v == false then return '-' end
-	return tostring(v)
-end
-
--- Cheap ordered signature so the 2 s poll only writes when something changed.
-local function smartSignature(s)
-	local c = type(s.cpeq) == 'table' and s.cpeq or {}
-	local b = type(s.button) == 'table' and s.button or {}
-	local cb = type(s.clearButton) == 'table' and s.clearButton or {}
-	local d = type(s.db) == 'table' and s.db or {}
-	return table.concat({
-		flat(c.version), flat(c.castmode), flat(c.bindingKey), flat(c.step),
-		flat(b.type), flat(b.step), flat(b.macrotext), flat(b.shown),
-		flat(b.enabled), flat(b.name),
-		flat(cb.type), flat(cb.step), flat(cb.macrotext), flat(cb.shown),
-		flat(cb.enabled), flat(cb.name),
-		flat(d.mode), flat(d.castmode), flat(d.anchor), flat(d.bindMode),
-		flat(d.bind), flat(d.spellName), flat(d.spellId), flat(d.item),
-		flat(d.xhair),
-		flat(s.bindPAD4), flat(s.bindAltPAD4), flat(s.inCombat),
-	}, '\31')
-end
-
-local function snapshotSmart(force)
-	local d = db.diag
-	if type(d) ~= 'table' then
-		d = {}
-		db.diag = d
-	end
+-- Always rewritten. The heartbeat changes diag.at/diag.beats on every 2 s tick,
+-- so value comparison would save nothing; an unconditional write makes a fresh
+-- SavedVariables file proof that the recorder is alive.
+local function snapshotSmart()
+	local d = ensureDiag()
 	local ok, s = pcall(buildSmart)
 	if not ok then
 		recordError('smart: ' .. tostring(s))
 		return
 	end
-	local sig = smartSignature(s)
-	if not force and d.smartSig == sig then return end
 	d.smart = s
-	d.smartSig = sig
 	d.smartAt = now()
 end
 
 local function snapshot()
-	local d = db.diag
-	if type(d) ~= 'table' then
-		d = {}
-		db.diag = d
-	end
-	d.at = now()
+	local d = ensureDiag()
+	d.version = M.Version
+	d.savedAt = now()
+	d.at = d.savedAt
 	d.loadedAddons = scanAddons()
 	d.bindings = scanBindings()
 	d.units = scanUnits()
@@ -437,7 +467,7 @@ end
 
 local function record(forceHover)
 	local d = snapshot()
-	snapshotSmart(true)
+	snapshotSmart()
 	snapshotHover(forceHover == true)
 	return d
 end
@@ -465,6 +495,8 @@ local function status()
 		local u = type(d.units) == 'table' and d.units or {}
 		say(('CPBugFix: v%s at=%s errors=%d'):format(
 			M.Version, tostring(d.at), #(db.errors or {})))
+		say(('CPBugFix: session=%s beats=%s savedAt=%s'):format(
+			oneline(d.session), tostring(d.beats or 0), tostring(d.savedAt)))
 		say(('CPBugFix: PAD4=%s PAD2=%s ALT-PAD4=%s'):format(
 			oneline(b.PAD4), oneline(b.PAD2), oneline(b['ALT-PAD4'])))
 		say(('CPBugFix: target=%s hostile=%s softenemy=%s softfriend=%s softinteract=%s mouseover=%s'):format(
@@ -506,7 +538,9 @@ local function dump()
 	local errs = db.errors or {}
 	local lastErr = errs[#errs]
 	local lines = {
-		('CPBugFix dump: at=%s errors=%d'):format(tostring(d.at), #errs),
+		('CPBugFix dump: at=%s errors=%d v=%s beats=%s session=%s'):format(
+			tostring(d.at), #errs, tostring(d.version), tostring(d.beats or 0),
+			oneline(d.session)),
 		('CPBugFix dump: addons ConsolePort=%s SXB=%s SoftTip=%s CMC=%s EQB=%s'):format(
 			oneline(addons.ConsolePort and addons.ConsolePort.version),
 			oneline(addons.ConsolePort_SmartExtraButton and addons.ConsolePort_SmartExtraButton.version),
@@ -595,15 +629,23 @@ local function ensureFrame()
 		end
 	end)
 	local elapsed = 0
-	local smartElapsed = 0
+	local heartbeat = 0
 	frame:SetScript('OnUpdate', function(_, dt)
 		local delta = tonumber(dt) or 0
 		elapsed = elapsed + delta
-		smartElapsed = smartElapsed + delta
-		if smartElapsed >= SMART_POLL_SECONDS then
-			smartElapsed = 0
-			local ok, err = pcall(snapshotSmart, false)
-			if not ok then recordError('smart: ' .. tostring(err)) end
+		heartbeat = heartbeat + delta
+		if heartbeat >= HEARTBEAT_SECONDS then
+			local steps = 1
+			local mathlib = rawget(_G, 'math')
+			if type(mathlib) == 'table' and type(mathlib.floor) == 'function' then
+				local okf, v = pcall(mathlib.floor, heartbeat / HEARTBEAT_SECONDS)
+				if okf and type(v) == 'number' and v >= 1 then steps = v end
+			end
+			heartbeat = heartbeat - steps * HEARTBEAT_SECONDS
+			local d = ensureSession()
+			d.beats = (d.beats or 0) + steps
+			local ok, err = pcall(record, false)
+			if not ok then recordError('heartbeat: ' .. tostring(err)) end
 		end
 		if elapsed < HOVER_POLL_SECONDS then return end
 		elapsed = 0
@@ -620,13 +662,15 @@ if type(rawget(_G, 'SlashCmdList')) == 'table' then
 end
 
 ensureFrame()
--- First snapshot so CPBugFixDB.diag exists before any watched event fires.
+-- Create session/beats before the first snapshot, then write once so the
+-- SavedVariables file always exists from load.
+ensureSession()
 record(true)
 
 M.Snapshot = function() return snapshot() end
 M.SnapshotHover = function(force) snapshotHover(force) end
-M.SnapshotSmart = function(force) snapshotSmart(force) end
+M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.2'
+M.Version = '0.1.3'
