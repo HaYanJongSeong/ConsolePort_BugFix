@@ -16,7 +16,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.1'
+M.Version = '0.1.2'
 
 local MAX_ERRORS = 5
 local HOVER_FOCI_MAX = 5
@@ -629,4 +629,4 @@ M.SnapshotSmart = function(force) snapshotSmart(force) end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.1'
+M.Version = '0.1.2'

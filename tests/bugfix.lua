@@ -125,7 +125,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.1', 'A: module loaded, version 0.1.0')
+	check(M ~= nil and M.Version == '0.1.2', 'A: module loaded, version 0.1.2')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
