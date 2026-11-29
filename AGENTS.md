@@ -10,8 +10,10 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
 
 - `ConsolePort_BugFix.toc` — Interface `120105, 120107, 16001`, `SavedVariables: CPBugFixDB`,
   `IconTexture`, 파일 목록. `RequiredDeps: ConsolePort` 로 ConsolePort 뒤에 로드.
-- `ConsolePort_BugFix.lua` — 기록 로직 전체 (`diag.beats`/`diag.session` 하트비트 포함)
-  및 채팅 명령 핸들러. SV 전역명은 파일명과 달리 `CPBugFixDB` 다.
+- `ConsolePort_BugFix.lua` — 파일명은 `ConsolePort_BugFix.lua`(폴더·toc·lua 동일)이고
+  SV 전역은 `CPBugFixDB` 다. 기록 로직(`diag.beats`/`diag.session` 하트비트),
+  채팅 명령 핸들러, 오프라인 큐, RPC 브리지를 모두 담는다.
+  요청·응답 경로는 `WTF/Account/<계정ID>/SavedVariables/CPBugFixDB.lua`.
 - `tests/bugfix.lua` — 게임 없이 도는 스텁 하네스(명령·큐 검증 포함).
 - `scripts/deploy.sh` — 테스트 → 백업 → 복사 → sha256 검증.
 - `docs/design.md` — 필드·시점 결정.
@@ -33,10 +35,17 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
 7. 오프라인 큐: `CPBugFixDB.queue` 는 최대 10개. 자기 `ADDON_LOADED` 에서만 실행하고,
    `/cpbugfix` 접두사 + 허용 명령만 통과시킨다. 실행 후 큐를 비우고
    `queueLog` 에 `{at,cmd,ok,reason}` 최대 20개를 남긴다.
-8. 개발 루프: `luajit -b ConsolePort_BugFix.lua /dev/null` → `luajit tests/bugfix.lua`
+8. RPC 프로토콜: 요청은 `CPBugFixDB.rpc` = `{ id, cmd }` 또는 그 배열. 자기
+   `ADDON_LOADED` 에서 화이트리스트(state/key/macro/cpeq/status/dump, click 은
+   전투 중이 아닐 때만) 검사 후 실행. 단일 결과는 `rpcResult`, 여러 결과는
+   `rpcResults` 배열에 `{ id, ok, at, lines(<=20), reason }` 로 쓴다. `rpcDone =
+   true` 를 기록하고 `rpc` 는 지우지 않는다. 왕복에는 재로그인과 SV 디스크 기록이
+   필요하다. `SetBinding`/CVar/기타 슬래시/전투 중 click 은 `ok=false` + `reason`.
+   `/cpbugfix rpc` 는 상태만 읽는다.
+9. 개발 루프: `luajit -b ConsolePort_BugFix.lua /dev/null` → `luajit tests/bugfix.lua`
    → `scripts/deploy.sh` → 저장소/설치본 `sha256sum` 일치 확인 → commit → push.
-9. 강제 푸시·게임 실행·`/reload`·WTF 편집·ConsolePort 설정 변경 금지.
-10. 버전을 올릴 때 `.toc` 와 `M.Version` 을 함께 고치고 CHANGELOG 에 적는다.
+10. 강제 푸시·게임 실행·`/reload`·WTF 편집·ConsolePort 설정 변경 금지.
+11. 버전을 올릴 때 `.toc` 와 `M.Version` 을 함께 고치고 CHANGELOG 에 적는다.
 
 ## 금지
 

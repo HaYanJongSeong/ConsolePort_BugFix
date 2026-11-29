@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.5 - 2026-11-29
+
+- Add an RPC request/response bridge for file-based round trips with the calling
+  session. `CPBugFixDB.rpc` is a `{ id, cmd }` request or an array of them; on the
+  addon's own `ADDON_LOADED` each request is whitelist checked, run, and its
+  output collected into result lines (max 20) that are also printed to chat.
+  - Single request → `CPBugFixDB.rpcResult`; multiple → `CPBugFixDB.rpcResults`
+    in request order. Each result is `{ id, ok, at, lines, reason }`.
+  - `CPBugFixDB.rpcDone = true` marks a processed batch. `rpc` is never cleared
+    by the addon.
+  - Whitelist: `/cpbugfix` + state/key/macro/cpeq/status/dump; click only when
+    `InCombatLockdown()` is false. SetBinding, CVars, foreign slash commands and
+    unknown `/cpbugfix` commands get `ok=false` with a reason.
+  - `/cpbugfix rpc` prints a read-only status summary.
+- Command handlers return line arrays; `collectLines` caps RPC output at 20 lines
+  and includes the refusal reason. `print` is never wrapped.
+- README/AGENTS document the protocol: addon file is `ConsolePort_BugFix.lua`,
+  SavedVariables global is `CPBugFixDB`, request/response paths, and that a round
+  trip needs re-login plus a SavedVariables disk write.
+- Tests: 174 checks.
+
 ## 0.1.4 - 2026-11-29
 
 - Add chat utility commands for fast in-game inspection/manipulation from the

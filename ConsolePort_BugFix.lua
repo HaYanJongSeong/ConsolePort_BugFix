@@ -15,13 +15,17 @@
 --   CPBugFixDB.queue     = up to 10 '/cpbugfix ...' strings, run once on the
 --                          addon's own ADDON_LOADED, then emptied
 --   CPBugFixDB.queueLog  = last 20 { at, cmd, ok, reason } entries
+--   CPBugFixDB.rpc       = { id, cmd } request or an array of requests, run on
+--                          the addon's own ADDON_LOADED (never cleared here)
+--   CPBugFixDB.rpcResult / rpcResults = { id, ok, at, lines, reason } result(s)
+--   CPBugFixDB.rpcDone   = true once a request batch has been processed
 --
 -- File location:
 --   WTF/Account/<accountID>/SavedVariables/CPBugFixDB.lua
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.4'
+M.Version = '0.1.5'
 
 local MAX_ERRORS = 5
 local HEARTBEAT_SECONDS = 2
@@ -33,6 +37,7 @@ local SMART_DUMP_MACRO_MAX = 60
 local STATE_MACRO_MAX = 80
 local MAX_QUEUE = 10
 local MAX_QUEUE_LOG = 20
+local MAX_RPC_LINES = 20
 
 local ADDONS = {
 	'ConsolePort',
@@ -693,6 +698,61 @@ local function clickLines(arg)
 	return { 'CPBugFix: clicked ' .. name .. ' (LeftButton)' }, true, nil
 end
 
+-- Normalise one {id,cmd} request or an array of them.
+local function rpcRequests()
+	local r = db.rpc
+	if type(r) ~= 'table' then return nil end
+	if r[1] ~= nil then
+		local out = {}
+		for i = 1, #r do
+			if type(r[i]) == 'table' then out[#out + 1] = r[i] end
+		end
+		return out
+	end
+	if type(r.cmd) == 'string' or r.id ~= nil then return { r } end
+	return nil
+end
+
+local function rpcId(req)
+	if type(req) ~= 'table' then return '' end
+	local id = req.id
+	if type(id) == 'string' or type(id) == 'number' then return tostring(id) end
+	return ''
+end
+
+-- Read-only view of the request/response state.
+local function rpcLines()
+	local reqs = rpcRequests() or {}
+	local out = {
+		('CPBugFix rpc: done=%s pending=%d'):format(
+			tostring(db.rpcDone == true), #reqs),
+	}
+	if type(db.rpc) == 'table' and #reqs > 0 then
+		local ids = {}
+		for i = 1, math.min(#reqs, 5) do ids[#ids + 1] = rpcId(reqs[i]) end
+		out[#out + 1] = 'CPBugFix rpc: request ids=' .. table.concat(ids, ',')
+	end
+	local one = db.rpcResult
+	if type(one) == 'table' then
+		out[#out + 1] = ('CPBugFix rpc: result id=%s ok=%s at=%s lines=%d'):format(
+			rpcId(one), tostring(one.ok == true), tostring(one.at), #(one.lines or {}))
+	end
+	local many = db.rpcResults
+	if type(many) == 'table' then
+		for i = 1, #many do
+			local r = many[i]
+			if type(r) == 'table' then
+				out[#out + 1] = ('CPBugFix rpc: result[%d] id=%s ok=%s at=%s lines=%d'):format(
+					i, rpcId(r), tostring(r.ok == true), tostring(r.at), #(r.lines or {}))
+			end
+		end
+	end
+	if #out == 1 then
+		out[#out + 1] = 'CPBugFix rpc: no requests and no results'
+	end
+	return out
+end
+
 local function dispatch(msg)
 	local s = tostring(msg or '')
 	local cmd = s:match('^%s*(%S*)') or ''
@@ -712,6 +772,8 @@ local function dispatch(msg)
 		return { ok = true, lines = macroLines(arg) }
 	elseif cmd == 'cpeq' then
 		return { ok = true, lines = cpeqLines() }
+	elseif cmd == 'rpc' then
+		return { ok = true, lines = rpcLines() }
 	elseif cmd == 'click' then
 		local lines, ok, reason = clickLines(arg)
 		return { ok = ok, lines = lines, reason = reason }
@@ -774,6 +836,71 @@ local function queueRun()
 	db.queue = {}
 end
 
+-- RPC whitelist: only read-only /cpbugfix commands, plus click when out of
+-- combat. Everything else (SetBinding, CVar, other slash commands) is refused.
+local RPC_CMDS = {
+	state = true, key = true, macro = true, cpeq = true,
+	status = true, dump = true,
+}
+
+local function rpcAllowed(rest)
+	local cmd = (tostring(rest):match('^%s*(%S*)') or ''):lower()
+	if RPC_CMDS[cmd] then return true, nil end
+	if cmd == 'click' then
+		if readBool(rawget(_G, 'InCombatLockdown')) then
+			return false, 'click not allowed while in combat'
+		end
+		return true, nil
+	end
+	return false, 'command not allowed: ' .. (cmd == '' and '(empty)' or cmd)
+end
+
+-- Build at most MAX_RPC_LINES output lines from a handler's lines plus an
+-- optional reason. Shared by the RPC runner and the offline test harness.
+local function collectLines(src, reason)
+	local all = {}
+	for j = 1, #(src or {}) do all[#all + 1] = tostring(src[j]) end
+	if reason then all[#all + 1] = 'CPBugFix rpc: ' .. tostring(reason) end
+	local lines = {}
+	for j = 1, math.min(#all, MAX_RPC_LINES) do lines[j] = all[j] end
+	return lines
+end
+
+-- rpc is intentionally NOT cleared: the caller reads rpcResult/rpcResults back
+-- from the SavedVariables file after the next login.
+local function rpcRun()
+	local reqs = rpcRequests()
+	if not reqs or #reqs == 0 then return end
+	local results = {}
+	for i = 1, #reqs do
+		local req = reqs[i]
+		local rest, parseErr = parseRequest(type(req) == 'table' and req.cmd or nil)
+		local r
+		if not rest then
+			r = { ok = false, reason = parseErr or 'invalid request' }
+		else
+			local allowed, why = rpcAllowed(rest)
+			if not allowed then
+				r = { ok = false, reason = why }
+			else
+				r = dispatch(rest)
+			end
+		end
+		local lines = collectLines(r.lines, r.reason)
+		emit(lines)
+		results[i] = {
+			id = rpcId(req), ok = r.ok == true, at = now(),
+			lines = lines, reason = r.reason,
+		}
+	end
+	if #results == 1 then
+		db.rpcResult = results[1]
+	else
+		db.rpcResults = results
+	end
+	db.rpcDone = true
+end
+
 M.status = function() emit(statusLines()) end
 M.dump = function() emit(dumpLines()) end
 M.clear = function() emit(clearLines()) end
@@ -781,6 +908,9 @@ M.slash = slash
 M.Dispatch = dispatch
 M.ParseRequest = parseRequest
 M.QueueRun = queueRun
+M.RpcRun = rpcRun
+M.RpcLines = rpcLines
+M.CollectLines = collectLines
 
 --------------------------------------------------------------------------------
 -- Event frame (the only frame this addon creates)                             --
@@ -794,6 +924,7 @@ local function handleEvent(_, event, arg1)
 		if arg1 == 'ConsolePort_BugFix' then
 			record(true)
 			queueRun()
+			rpcRun()
 		end
 		return
 	end
@@ -868,4 +999,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.4'
+M.Version = '0.1.5'

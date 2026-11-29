@@ -154,7 +154,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.4', 'A: module loaded, version 0.1.4')
+	check(M ~= nil and M.Version == '0.1.5', 'A: module loaded, version 0.1.5')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -166,7 +166,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.4', 'A: diag.version is 0.1.4')
+	check(d.version == '0.1.5', 'A: diag.version is 0.1.5')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -574,7 +574,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.4', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.5', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -615,7 +615,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: v0.1.4', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: v0.1.5', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -720,6 +720,105 @@ do
 		'K: the oldest log entries are dropped first')
 	check(#T2.prints == 50, 'K: at most 10 queued commands are executed')
 	check(#_G.CPBugFixDB.queue == 0, 'K: an oversized queue is emptied too')
+end
+
+--------------------------------------------------------------------------------
+-- L: RPC request/response bridge
+--------------------------------------------------------------------------------
+do
+	local sv = { rpc = { id = 's1', cmd = '/cpbugfix state' } }
+	local T, M = loadMod({ sv = sv, bindings = { PAD4 = 'CLICK CPEQButton' } })
+	T.fire('ADDON_LOADED', 'SomeOtherAddon')
+	check(_G.CPBugFixDB.rpcResult == nil,
+		'L: a foreign ADDON_LOADED does not process rpc')
+	T.clearPrints()
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local r = _G.CPBugFixDB.rpcResult
+	check(type(r) == 'table' and r.id == 's1' and r.ok == true,
+		'L: a single request writes rpcResult with id and ok')
+	check(r.at == 100 and type(r.lines) == 'table' and #r.lines >= 1,
+		'L: a result has at and lines')
+	check(type(r.lines[1]) == 'string'
+		and r.lines[1]:find('CPBugFix state:', 1, true) ~= nil,
+		'L: result lines carry the command output')
+	check(T.out():find('CPBugFix state:', 1, true) ~= nil,
+		'L: the same output is printed to chat')
+	check(_G.CPBugFixDB.rpcDone == true, 'L: rpcDone is set after processing')
+	check(type(_G.CPBugFixDB.rpc) == 'table' and _G.CPBugFixDB.rpc.id == 's1',
+		'L: rpc is not cleared')
+	check(_G.CPBugFixDB.rpcResults == nil,
+		'L: a single request uses rpcResult only')
+
+	local sv2 = { rpc = {
+		{ id = 'bad1', cmd = 'SetBinding("PAD4","CLICK X")' },
+		{ id = 'bad2', cmd = '/console foo bar' },
+		{ id = 'bad3', cmd = '/cpbugfix setbinding PAD4' },
+	} }
+	local T2, M2 = loadMod({ sv = sv2 })
+	T2.clearPrints()
+	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local arr = _G.CPBugFixDB.rpcResults
+	check(type(arr) == 'table' and #arr == 3,
+		'L: multiple requests write rpcResults in order')
+	check(arr[1].id == 'bad1' and arr[2].id == 'bad2' and arr[3].id == 'bad3',
+		'L: response ids match the requests in order')
+	check(arr[1].ok == false and arr[1].reason:find('not a /cpbugfix', 1, true) ~= nil,
+		'L: a raw SetBinding string is refused with a reason')
+	check(arr[2].ok == false and arr[2].reason:find('not a /cpbugfix', 1, true) ~= nil,
+		'L: a foreign slash command is refused with a reason')
+	check(arr[3].ok == false and arr[3].reason:find('command not allowed', 1, true) ~= nil,
+		'L: an unlisted /cpbugfix command is refused')
+	check(_G.CPBugFixDB.rpcResult == nil,
+		'L: multiple requests do not set rpcResult')
+	check(_G.CPBugFixDB.rpcDone == true, 'L: rpcDone is set for a batch too')
+
+	local clicks = {}
+	local sv3 = { rpc = { id = 'c1', cmd = '/cpbugfix click TestButton' } }
+	local T3, M3 = loadMod({ sv = sv3, buttons = {
+		TestButton = newButton('TestButton', 'Button', clicks),
+	} })
+	T3.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	check(#clicks == 1 and clicks[1] == 'LeftButton',
+		'L: click is allowed through rpc out of combat')
+	check(_G.CPBugFixDB.rpcResult.ok == true, 'L: rpc click reports ok')
+
+	local clicks2 = {}
+	local sv4 = { rpc = { id = 'c2', cmd = '/cpbugfix click TestButton' } }
+	local T4, M4 = loadMod({ sv = sv4, inCombat = true, buttons = {
+		TestButton = newButton('TestButton', 'Button', clicks2),
+	} })
+	T4.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local r4 = _G.CPBugFixDB.rpcResult
+	check(#clicks2 == 0 and r4.ok == false, 'L: click is refused in combat through rpc')
+	check(type(r4.reason) == 'string' and r4.reason:find('in combat', 1, true) ~= nil,
+		'L: the combat refusal reason is recorded')
+
+	local src = {}
+	for i = 1, 19 do src[i] = 'line' .. i end
+	local capped = M.CollectLines(src, 'some reason')
+	check(#capped == 20 and capped[20] == 'CPBugFix rpc: some reason',
+		'L: the reason line is included inside the cap')
+	local big = {}
+	for i = 1, 30 do big[i] = 'line' .. i end
+	local cappedBig = M.CollectLines(big, 'some reason')
+	check(#cappedBig == 20 and cappedBig[20] == 'line20',
+		'L: result lines are capped at 20')
+
+	local T5, M5 = loadMod({})
+	T5.clearPrints(); T5.cmd('rpc')
+	check(T5.out():find('CPBugFix rpc: done=', 1, true) ~= nil,
+		'L: /cpbugfix rpc shows a status summary')
+	check(T5.out():find('no requests and no results', 1, true) ~= nil,
+		'L: /cpbugfix rpc degrades cleanly with no data')
+	local sv6 = { rpc = { id = 'ok1', cmd = '/cpbugfix key PAD4' },
+		rpcDone = false, rpcResult = { id = 'stale', ok = true, at = 1, lines = { 'old' } } }
+	local T6, M6 = loadMod({ sv = sv6, bindings = { PAD4 = 'CLICK CPEQButton' } })
+	T6.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	check(_G.CPBugFixDB.rpcResult.id == 'ok1',
+		'L: a new request replaces a stale result')
+	T6.clearPrints(); T6.cmd('rpc')
+	check(T6.out():find('id=ok1', 1, true) ~= nil,
+		'L: /cpbugfix rpc reflects the current result')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))
