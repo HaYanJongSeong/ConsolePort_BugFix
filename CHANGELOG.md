@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.9 - 2026-11-30 (clear stale RPC results)
+
+- When a new RPC result is recorded, clear the previous result in the other
+  format: a single result clears `rpcResults`, and a batch clears `rpcResult`.
+  `/cpbugfix rpc` now reports only the current results after either transition.
+- Regression coverage checks both transitions with persisted results, including
+  the SavedVariables fields and `/cpbugfix rpc` output.
+
 ## 0.1.8 - 2026-11-30 (adopt order: file scope must not record first)
 
 - **P10 (Medium): `adoptSaved()` really adopts now.** The file scope used to run

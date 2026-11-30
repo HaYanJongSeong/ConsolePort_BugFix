@@ -25,7 +25,7 @@ ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 �
 
 `CPBugFixDB.diag` (최신 스냅샷만 유지, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.8`).
+- `version` — 이 애드온 버전(현재 `0.1.9`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -132,6 +132,7 @@ CPBugFixDB.rpc = { id = 'req-001', cmd = '/cpbugfix state' }
 
 - 단일 요청 → `CPBugFixDB.rpcResult`
 - 여러 요청 → `CPBugFixDB.rpcResults` 배열(요청 순서)
+- 새 결과를 저장할 때 다른 형식의 이전 결과는 지운다.
 - 공통 완료 플래그 → `CPBugFixDB.rpcDone = true`
 
 ```lua
@@ -152,7 +153,7 @@ CPBugFixDB.rpcDone = true
 - `rpc` 는 처리 후에도 **지우지 않는다**(요청을 확인할 수 있게). 따라서 다음 로그인
   에도 같은 요청이 다시 실행된다. 중복 실행을 원하지 않으면 응답을 읽은 뒤
   `CPBugFixDB.rpc = nil` 로 정리한다.
-- `/cpbugfix rpc` 는 현재 `rpc`/`rpcResult` 상태만 읽어 채팅에 요약한다.
+- `/cpbugfix rpc` 는 현재 `rpc`와 `rpcResult` 또는 `rpcResults` 상태만 읽어 채팅에 요약한다.
 
 ## 저장 위치
 
@@ -166,7 +167,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=224 failed=0`.
+현재 기준: `passed=230 failed=0`.
 
 배포:
 

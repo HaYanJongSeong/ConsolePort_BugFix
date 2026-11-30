@@ -25,7 +25,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.8'
+M.Version = '0.1.9'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -959,8 +959,10 @@ local function rpcRun()
 	end
 	if #results == 1 then
 		db.rpcResult = results[1]
+		db.rpcResults = nil
 	else
 		db.rpcResults = results
+		db.rpcResult = nil
 	end
 	db.rpcDone = true
 end
@@ -1129,4 +1131,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.8'
+M.Version = '0.1.9'

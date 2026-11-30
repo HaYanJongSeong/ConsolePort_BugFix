@@ -43,10 +43,21 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
    필요하다. `SetBinding`/CVar/기타 슬래시/전투 중 click 은 `ok=false` + `reason`.
    `/cpbugfix rpc` 는 상태만 읽는다.
 9. 개발 루프: `luajit -b ConsolePort_BugFix.lua /dev/null` → `luajit tests/bugfix.lua`
-   (기준 `passed=224 failed=0`, 줄어들지 말 것) → `scripts/deploy.sh` →
-   저장소/설치본 `sha256sum` 일치 확인 → commit → push.
+   (기준 `passed=230 failed=0`, 줄어들지 말 것). 게시·설치 검증은 아래 릴리스 절차를 따른다.
 10. 강제 푸시·게임 실행·`/reload`·WTF 편집·ConsolePort 설정 변경 금지.
-11. 버전을 올릴 때 `.toc` 와 `M.Version` 을 함께 고치고 CHANGELOG 에 적는다.
+11. 버전을 올릴 때 `.toc` 와 Lua의 두 `M.Version` 대입을 함께 고치고 `CHANGELOG.md`에 적는다.
+
+## 릴리스마다 확인
+
+1. 테스트가 통과하고 게시 승인을 받은 뒤, GitHub `origin`
+   (`HaYanJongSeong/ConsolePort_BugFix`)이 **비공개**인지 확인하고 릴리스 커밋을
+   푸시한다. 원격 브랜치의 커밋이 릴리스 커밋과 같은지 확인한다.
+   비공개 여부를 확인할 수 없으면 푸시하지 않는다.
+2. 배포 승인을 받은 뒤 Miriam과 Steam Deck 각각의 `Interface/AddOns/ConsolePort_BugFix`
+   설치본에서 `.lua`와 `.toc`의 `sha256sum`을 릴리스 소스와 비교한다. 양쪽이 모두
+   일치해야 설치 검증 완료로 기록한다. 접속 실패·경로 미확인·해시 불일치는 검증 미완료로 남긴다.
+3. 릴리스 버전, 원격 커밋 ID, 파일별 해시와 두 기기의 확인 결과를 기록한다.
+   설치 확인을 위해 게임을 실행하거나 `/reload`하지 않는다. 폰에는 저장소나 설치본을 복사하지 않는다.
 
 ## 금지
 

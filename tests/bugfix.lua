@@ -179,7 +179,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.8', 'A: module loaded, version 0.1.8')
+	check(M ~= nil and M.Version == '0.1.9', 'A: module loaded, version 0.1.9')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -191,7 +191,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.8', 'A: diag.version is 0.1.8')
+	check(d.version == '0.1.9', 'A: diag.version is 0.1.9')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -599,7 +599,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.8', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.9', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -640,7 +640,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.8', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.9', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -845,6 +845,35 @@ do
 	T6.clearPrints(); T6.cmd('rpc')
 	check(T6.out():find('id=ok1', 1, true) ~= nil,
 		'L: /cpbugfix rpc reflects the current result')
+
+	local singleToBatch = { rpc = {
+		{ id = 'batch1', cmd = '/cpbugfix state' },
+		{ id = 'batch2', cmd = '/cpbugfix state' },
+	}, rpcDone = false, rpcResult = r }
+	local T7 = loadMod({ sv = singleToBatch })
+	T7.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	check(_G.CPBugFixDB.rpcResult == nil,
+		'L: a new batch clears the persisted single result')
+	T7.clearPrints(); T7.cmd('rpc')
+	local batchOut = T7.out()
+	check(batchOut:find('result[1] id=batch1', 1, true) ~= nil
+		and batchOut:find('result[2] id=batch2', 1, true) ~= nil,
+		'L: rpc status shows both new batch results in their slots')
+	check(batchOut:find('result id=s1', 1, true) == nil,
+		'L: rpc status omits the persisted single result after a batch')
+
+	local batchToSingle = { rpc = { id = 'single', cmd = '/cpbugfix state' },
+		rpcDone = false, rpcResults = arr }
+	local T8 = loadMod({ sv = batchToSingle })
+	T8.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	check(_G.CPBugFixDB.rpcResults == nil,
+		'L: a new single request clears the persisted batch results')
+	T8.clearPrints(); T8.cmd('rpc')
+	local singleOut = T8.out()
+	check(singleOut:find('result id=single', 1, true) ~= nil,
+		'L: rpc status shows the new single result')
+	check(singleOut:find('result[', 1, true) == nil,
+		'L: rpc status omits the persisted batch results after a single request')
 end
 
 
@@ -863,7 +892,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.8', 'M: code version is 0.1.8')
+	check(M ~= nil and M.Version == '0.1.9', 'M: code version is 0.1.9')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -943,8 +972,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.8',
-		'O1: file scope completed despite a rejected event (version 0.1.8)')
+	check(M ~= nil and M.Version == '0.1.9',
+		'O1: file scope completed despite a rejected event (version 0.1.9)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -963,7 +992,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.8',
+	check(M2 ~= nil and M2.Version == '0.1.9',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
