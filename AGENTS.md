@@ -13,7 +13,7 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
 - `ConsolePort_BugFix.lua` — 파일명은 `ConsolePort_BugFix.lua`(폴더·toc·lua 동일)이고
   SV 전역은 `CPBugFixDB` 다. 기록 로직(`diag.beats`/`diag.session` 하트비트),
   채팅 명령 핸들러, 오프라인 큐, RPC 브리지를 모두 담는다.
-  요청·응답 경로는 `WTF/Account/<계정ID>/SavedVariables/CPBugFixDB.lua`.
+  요청·응답 경로는 `WTF/Account/<계정ID>/SavedVariables/ConsolePort_BugFix.lua`.
 - `tests/bugfix.lua` — 게임 없이 도는 스텁 하네스(명령·큐 검증 포함).
 - `scripts/deploy.sh` — 테스트 → 백업 → 복사 → sha256 검증.
 - `docs/design.md` — 필드·시점 결정.
@@ -25,7 +25,8 @@ CVar, ConsolePort 설정)을 절대 바꾸지 않는다. 기록이 필요 없으
 2. `issecretvalue`/`canaccessvalue` 로 시크릿 값을 걸러 절대 저장·`tostring` 하지 않는다.
 3. 프레임을 만들거나 수정·훅하지 않는다. 이벤트용 `CPBugFixEvents` 프레임 1개만 허용.
 4. `SetBinding`, `SetCVar`, `SetAttribute`, `RunMacro` 등 쓰기 API를 추가하지 않는다.
-5. 필드는 최신 값만 유지한다(히스토리 배열 금지). `errors` 만 5개 상한.
+5. 진단은 현재 `diag`와 직전 `previousDiag` 한 개만 유지한다(히스토리 배열 금지).
+   `errors`는 5개 상한이다.
    `beats` 는 2초마다 증가하는 카운터, `session` 은 로드당 1회 생성한다.
 6. 채팅 명령: `state`/`key`/`macro`/`cpeq`/`status`/`dump` 는 읽기 전용이다.
    핸들러는 print 를 감싸지 않고 문자열 배열을 반환하며, `emit` 이 채팅에 한 줄씩

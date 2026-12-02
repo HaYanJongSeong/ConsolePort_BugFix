@@ -1,13 +1,12 @@
 # ConsolePort_BugFix
 
-ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 동작을 바꾸지 않고, 최신
-상태만 `CPBugFixDB.diag` 에 기록한다. 필요 없으면 애드온 목록에서 이 애드온을 끄면
+ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 동작을 바꾸지 않고, 현재
+스냅샷을 `CPBugFixDB.diag`에 기록한다. 필요 없으면 애드온 목록에서 이 애드온을 끄면
 기록이 멈춘다. `## RequiredDeps: ConsolePort` 로 ConsolePort 뒤에 로드된다.
 
-> **파일명과 전역명 불일치:** 애드온 폴더·`.toc`·`.lua` 이름은 `ConsolePort_BugFix`
-> 이지만 SavedVariables 전역명은 `CPBugFixDB` 다. 따라서 SavedVariables 파일은
-> `WTF/Account/<계정ID>/SavedVariables/CPBugFixDB.lua` 이고, 그 안의 전역 테이블도
-> `CPBugFixDB` 다. `ConsolePort_BugFix.lua` 라는 SavedVariables 파일은 생기지 않는다.
+> WoW가 관리하는 계정 공통 SavedVariables 파일은
+> `WTF/Account/<계정ID>/SavedVariables/ConsolePort_BugFix.lua`이며,
+> 그 안의 전역 테이블 이름은 `CPBugFixDB`다.
 
 ## 살아 있는 기록인지 판별
 
@@ -22,11 +21,16 @@ ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 �
 
 Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `recordedAt` 시점의 메모리 샘플을 보여준다. 디스크 파일은 WoW가 마지막으로 저장한 기록이며 실시간 상태가 아니다.
 
+로그인이나 `/reload`로 애드온을 다시 불러오면 같은 SavedVariables 파일에서
+기존 `diag`를 `CPBugFixDB.previousDiag` 한 칸에 보존하고 새 `diag`를 시작한다.
+`PLAYER_LOGOUT`을 받으면 하트비트를 기다리지 않고 현재 스냅샷을 갱신한다.
+이 이벤트만으로 `/reload`와 실제 로그아웃·종료를 구분하지 않으며 디스크 저장은 WoW가 맡는다.
+
 ## 기록 내용
 
-`CPBugFixDB.diag` (최신 스냅샷만 유지, 히스토리 배열 없음):
+`CPBugFixDB.diag` (현재 로드의 최신 스냅샷, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.11`).
+- `version` — 이 애드온 버전(현재 `0.1.12`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -58,7 +62,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 - 강제 기록(값 비교 없음): 애드온 자신의 `ADDON_LOADED`(`adoptSaved()` 직후,
   파일 스코프는 등록만), 초기화 후 감시 대상 애드온의 `ADDON_LOADED`, `PLAYER_LOGIN`,
-  세션 첫 `PLAYER_ENTERING_WORLD`(로그인·`/reload` 직후).
+  세션 첫 `PLAYER_ENTERING_WORLD`(로그인·`/reload` 직후), `PLAYER_LOGOUT`.
 - SmartExtraButton이 늦게 로드되면 다음 하트비트 전에 `/cpbugfix dump`와
   `/cpbugfix cpeq`에 최신 정보가 반영된다. 큐·RPC는 다시 실행하지 않는다.
 - 2초마다: `beats` +1 후 **무조건** 전체 스냅샷과 `smart`, `savedAt` 을 다시 쓴다
@@ -113,8 +117,8 @@ CPBugFixDB.queue = {
 
 **파일명은 `ConsolePort_BugFix.lua`(애드온 폴더·toc·lua 모두 같은 이름)이고,
 SavedVariables 전역은 `CPBugFixDB` 다.** 따라서 요청과 응답은 모두
-`WTF/Account/<계정ID>/SavedVariables/CPBugFixDB.lua` 안의 `CPBugFixDB` 테이블에
-쓴다. `ConsolePort_BugFix.lua` 라는 SV 파일은 생기지 않는다.
+`WTF/Account/<계정ID>/SavedVariables/ConsolePort_BugFix.lua` 안의 `CPBugFixDB` 테이블에
+쓴다.
 
 게임이 꺼진 상태에서 요청을 넣는다(단일 요청 또는 배열):
 
@@ -160,8 +164,8 @@ CPBugFixDB.rpcDone = true
 
 ## 저장 위치
 
-`WTF/Account/<계정ID>/SavedVariables/CPBugFixDB.lua` (계정 공통 SavedVariables,
-로그아웃·`/reload` 때 디스크에 기록). 위의 파일명 불일치 설명을 참고한다.
+`WTF/Account/<계정ID>/SavedVariables/ConsolePort_BugFix.lua` (계정 공통
+SavedVariables, 로그아웃·`/reload` 때 WoW가 디스크에 기록).
 
 ## 개발·검증
 

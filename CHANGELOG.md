@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12 - 2026-12-02
+
+- Refresh the current diagnostic snapshot on `PLAYER_LOGOUT` without waiting for the heartbeat. WoW still controls disk serialization.
+- Preserve one prior snapshot as `CPBugFixDB.previousDiag` and start a fresh `diag` on every load, including `/reload`. Both use the same SavedVariables file.
+
 ## 0.1.11 - 2026-12-02
 
 - Record the Smart icon snapshot in `diag.smart.icon` on the existing heartbeat. `status` and `dump` show the latest recorded sample; WoW still controls disk serialization.

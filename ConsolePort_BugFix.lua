@@ -7,7 +7,8 @@
 -- recording.
 --
 -- SavedVariables: CPBugFixDB (account-wide)
---   CPBugFixDB.diag      = newest snapshot only (no history array)
+--   CPBugFixDB.previousDiag = previous load's snapshot (one slot)
+--   CPBugFixDB.diag      = current load's snapshot (no history array)
 --                          + session/beats heartbeat so a fresh file proves the
 --                            addon is actually loaded and writing right now
 --   CPBugFixDB.errors    = last 5 { at, msg } entries from this addon's own pcall
@@ -21,11 +22,11 @@
 --   CPBugFixDB.rpcDone   = true once a request batch has been processed
 --
 -- File location:
---   WTF/Account/<accountID>/SavedVariables/CPBugFixDB.lua
+--   WTF/Account/<accountID>/SavedVariables/ConsolePort_BugFix.lua
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.11'
+M.Version = '0.1.12'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -94,12 +95,10 @@ local function adoptSaved()
 		end
 	end
 	_G.CPBugFixDB = db
-	if type(db.diag) ~= 'table' then db.diag = {} end
 	if type(db.errors) ~= 'table' then db.errors = {} end
 	if type(db.queue) ~= 'table' then db.queue = {} end
 	if type(db.queueLog) ~= 'table' then db.queueLog = {} end
-	-- Adopted at last: the merge above really saw nil keys. The per-load
-	-- identity (session/beats) is normalized in initOnce(), which runs once.
+	-- Adopted at last: initOnce() rotates the snapshot only after the merge.
 	adopted = true
 end
 
@@ -564,12 +563,10 @@ local bootstrapped = false
 
 local function initOnce()
 	if bootstrapped or not adopted then return end
-	-- Per-load normalization runs AFTER the merge: an adopted session/beats
-	-- describe the PREVIOUS load, so they are dropped here and ensureSession()
-	-- rebuilds them for this load. Guarded by `bootstrapped`, so a later
-	-- ADDON_LOADED / login / PEW pass can never mint a second session.
-	db.diag.session = nil
-	db.diag.beats = nil
+	-- Rotate once after adoption, then build the live snapshot from scratch.
+	local previous = db.diag
+	db.previousDiag = type(previous) == 'table' and next(previous) and previous or nil
+	db.diag = {}
 	ensureSession()
 	record(true)
 	bootstrapped = true
@@ -1065,7 +1062,8 @@ local function handleEvent(_, event, arg1)
 		return
 	end
 	if not bootstrapped then return end
-	if event == 'PLAYER_LOGIN' then
+	if event == 'PLAYER_LOGIN' or event == 'PLAYER_LOGOUT' then
+		-- Update memory only; the client owns SavedVariables serialization.
 		record(true)
 		return
 	end
@@ -1130,6 +1128,7 @@ local function ensureFrame()
 	frame = CreateFrame('Frame', 'CPBugFixEvents')
 	RegisterEventSafe(frame, 'ADDON_LOADED')
 	RegisterEventSafe(frame, 'PLAYER_LOGIN')
+	RegisterEventSafe(frame, 'PLAYER_LOGOUT')
 	RegisterEventSafe(frame, 'PLAYER_ENTERING_WORLD')
 	frame:SetScript('OnEvent', function(f, event, arg1)
 		local ok, err = pcall(handleEvent, f, event, arg1)
@@ -1192,4 +1191,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.11'
+M.Version = '0.1.12'

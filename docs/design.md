@@ -39,7 +39,9 @@ CPBugFixDB = {
 }
 ```
 
-- `diag` 는 최신 값만 유지한다. 히스토리 배열을 만들지 않는다.
+- `diag`는 현재 로드의 최신 값만 유지한다. 첫 자체 `ADDON_LOADED`에서
+  SavedVariables를 인수한 뒤 기존 `diag`를 같은 `CPBugFixDB`의 `previousDiag`에
+  보존하고 새 `diag`를 만든다. 직전 스냅샷 한 개만 유지한다.
 - `errors` 는 이 애드온 자체의 pcall 실패만 담는다(다른 애드온 오류를 가로채지 않음).
 - `false` 는 "값을 읽을 수 없음/없음"을 뜻하며, Lua 가 `nil` 을 저장하지 않기 때문에
   키를 항상 파일에 남기려고 쓴다.
@@ -60,6 +62,12 @@ CPBugFixDB = {
 | `PLAYER_LOGIN` | 강제 스냅샷 + hover 강제 |
 | 세션 첫 `PLAYER_ENTERING_WORLD` | 강제 스냅샷 + hover 강제 |
 | 이후 `PLAYER_ENTERING_WORLD` | 기록하지 않음 |
+| `PLAYER_LOGOUT` | 마지막 메모리 스냅샷 + hover 갱신. 하트비트·큐·RPC 재실행 없음 |
+
+Retail 12.1.5.70961의 [생성 API 문서](https://github.com/Gethe/wow-ui-source/blob/ab5cb850a3f65e742959e379c4689353a2f4549f/Interface/AddOns/Blizzard_APIDocumentationGenerated/SystemDocumentation.lua)는
+`PLAYER_LOGOUT`을 인자 없는 동기 이벤트로 정의한다. 안전 등록하며 `/reload`와
+실제 로그아웃·종료를 구분하지 않는다. 해당 빌드의 실제 이벤트 전달·저장 순서는
+게임에서 확인하지 않았다. 두 스냅샷은 같은 클라이언트 관리 SavedVariables에 저장된다.
 | 2초 하트비트 | `beats` +1, 스냅샷·`smart`·`savedAt` 무조건 재기록 |
 | 0.25초 OnUpdate | hover 4키 중 변경된 키만 기록 |
 
@@ -78,7 +86,7 @@ CPBugFixDB = {
   되므로 분리했다.
 - `RequiredDeps` 없음: 0.1.2 에서 ConsolePort 뒤에 묶기 위해
   `RequiredDeps: ConsolePort` 로 바꿨다.
-- 히스토리 배열: SV 파일 크기와 병합 비용 때문에 최신 값만 남긴다.
+- 히스토리 배열: 현재 스냅샷과 직전 스냅샷 한 개만 유지한다.
 - smart 서명 비교 후 조건부 쓰기: 하트비트가 매 2초 값을 바꾸므로 이득이 없어
   무조건 쓰기로 바꿨다.
 

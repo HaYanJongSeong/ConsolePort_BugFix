@@ -179,11 +179,12 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.11', 'A: module loaded, version 0.1.11')
+	check(M ~= nil and M.Version == '0.1.12', 'A: module loaded, version 0.1.12')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
-		and f.events.PLAYER_ENTERING_WORLD, 'A: required events registered')
+		and f.events.PLAYER_ENTERING_WORLD and f.events.PLAYER_LOGOUT,
+		'A: required events registered')
 	check(f.scripts.OnEvent ~= nil and f.scripts.OnUpdate ~= nil,
 		'A: event and poll scripts installed')
 
@@ -191,7 +192,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.11', 'A: diag.version is 0.1.11')
+	check(d.version == '0.1.12', 'A: diag.version is 0.1.12')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -599,7 +600,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.11', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.12', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -640,7 +641,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.11', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.12', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -895,7 +896,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.11', 'M: code version is 0.1.11')
+	check(M ~= nil and M.Version == '0.1.12', 'M: code version is 0.1.12')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -946,12 +947,12 @@ do
 		'N: the queue pass is logged in the adopted table')
 	check(g.rpcResult ~= nil and g.rpcResult.id == 'n1',
 		'N: the saved rpc request was adopted and processed')
-	check(g.diag == seed.diag, 'N: the saved diag table itself is adopted (P10)')
-	check(g.diag.marker == 'stale snapshot',
-		'N: the saved snapshot survives adoption -- file scope no longer pre-creates diag')
+	check(g.previousDiag == seed.diag, 'N: the saved diag table is adopted as previous')
+	check(g.previousDiag.marker == 'stale snapshot' and g.diag.marker == nil,
+		'N: the saved snapshot survives unchanged without leaking into current diag')
 	check(type(g.diag) == 'table' and type(g.diag.session) == 'string'
 		and g.diag.beats == 0 and g.diag.at == 100,
-		'N: normalization after the merge rebuilds the live snapshot')
+		'N: bootstrap after the merge builds a fresh live snapshot')
 	check(g.diag.session:find('^100%-......$') ~= nil,
 		'N: the adopted session is replaced by a per-load session')
 	check(type(g.errors) == 'table' and #g.errors == 1,
@@ -975,8 +976,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.11',
-		'O1: file scope completed despite a rejected event (version 0.1.11)')
+	check(M ~= nil and M.Version == '0.1.12',
+		'O1: file scope completed despite a rejected event (version 0.1.12)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -995,7 +996,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.11',
+	check(M2 ~= nil and M2.Version == '0.1.12',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1047,15 +1048,17 @@ do
 	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
 	local g = rawget(_G, 'CPBugFixDB')
 	check(g == M.GetDB(), 'P: the global is our table after adoption')
-	check(M.GetDiag() == seed.diag,
-		'P: the saved diag table is adopted as-is (nil-key merge works)')
-	check(g.diag.marker == 'from the previous session',
-		'P: the saved diag content reaches db (it was dropped before 0.1.8)')
-	check(g.diag.at == 100, 'P: the live snapshot is refreshed on top of it')
+	check(g.previousDiag == seed.diag and M.GetDiag() ~= seed.diag,
+		'P: the saved diag is adopted as-is in a separate slot')
+	check(g.previousDiag.marker == 'from the previous session'
+		and g.previousDiag.at == 1 and g.previousDiag.beats == 7
+		and g.previousDiag.session == '999-abcdef',
+		'P: the saved diag content is unchanged')
+	check(g.diag.at == 100 and g.diag.marker == nil, 'P: the live snapshot starts fresh')
 	check(type(g.diag.session) == 'string'
 		and g.diag.session:find('^100%-......$') ~= nil,
-		'P: the adopted session is normalized to a per-load session')
-	check(g.diag.beats == 0, 'P: adopted beats are reset for this load')
+		'P: the fresh snapshot gets a per-load session')
+	check(g.diag.beats == 0, 'P: the fresh snapshot starts with zero beats')
 	check(#g.errors == 1 and g.errors[1].msg == 'old error',
 		'P: the saved errors are adopted')
 	check(#g.queueLog == 1 and g.queueLog[1].cmd == 'old1',
@@ -1067,7 +1070,8 @@ do
 	local session = g.diag.session
 	stub.now = 300
 	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
-	check(g.diag.session == session, 'P: initOnce is idempotent (one session)')
+	check(g.diag.session == session and g.previousDiag == seed.diag,
+		'P: initOnce neither restarts the session nor rotates again')
 	check(g.diag.at == 300, 'P: a repeated own ADDON_LOADED still records')
 	check(g.diag.beats == 0 and #g.errors == 1 and #g.queueLog == 1,
 		'P: a repeated own ADDON_LOADED does not duplicate adopted data')
@@ -1098,14 +1102,15 @@ do
 	T.fire('ADDON_LOADED', smart)
 	T.fire('PLAYER_LOGIN')
 	T.fire('PLAYER_ENTERING_WORLD', false)
+	T.fire('PLAYER_LOGOUT')
 	check(M.GetDiag() == nil and _G.CPBugFixDB == seed,
 		'Q: events before adoption leave the parsed snapshot alone')
 	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
 	local db = _G.CPBugFixDB
 	local d, r = db.diag, db.rpcResult
 	local session = d.session
-	check(d == seed.diag and d.smart.cpeq == false,
-		'Q: bootstrap replaces the persisted Smart snapshot with live data')
+	check(db.previousDiag == seed.diag and d ~= seed.diag and d.smart.cpeq == false,
+		'Q: bootstrap preserves the persisted snapshot separately from live data')
 	check(r.at == 100 and r.lines[1]:find('version=none', 1, true) ~= nil,
 		'Q: persisted RPC intentionally replays at bootstrap before Smart loads')
 
@@ -1137,6 +1142,28 @@ do
 	T.fire('PLAYER_ENTERING_WORLD', true)
 	check(d.at == 103 and d.smart.cpeq.step == 2 and db.rpcResult == r,
 		'Q: first reload PEW refreshes again without replaying RPC')
+
+	stub.now = 104
+	versions[smart], _G.CPEQ.Version = '0.7.2', '0.7.2'
+	check(d.smart.cpeq.version == '0.7.1' and d.beats == 0,
+		'Q: the last recorded version is stale before logout, with no heartbeat')
+	T.fire('PLAYER_LOGOUT')
+	check(d.savedAt == 104 and d.smartAt == 104
+		and d.smart.cpeq.version == '0.7.2' and d.loadedAddons[smart].version == '0.7.2',
+		'Q: logout records the current TOC and API versions before heartbeat')
+	check(d.session == session and d.beats == 0 and db.rpcResult == r
+		and db.previousDiag.smart.cpeq.version == '0.7.0',
+		'Q: logout leaves the session, heartbeat, RPC and prior snapshot unchanged')
+
+	local T2 = loadMod({ sv = db, loaded = loaded, versions = versions })
+	stub.now = 105
+	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local nextDB = _G.CPBugFixDB
+	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
+		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
+	check(nextDB.diag ~= d and nextDB.diag.session ~= session
+		and nextDB.diag.version == '0.1.12' and nextDB.diag.savedAt == 105,
+		'Q: next load starts a new current snapshot with its own version and session')
 end
 
 -- R: Smart icon reads use the regular recorder; commands show the captured data.
