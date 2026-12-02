@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.10 - 2026-12-02 (refresh diagnostics for late-loading addons)
+
+- Refresh the in-memory snapshot when a watched addon finishes loading after
+  BugFix. SmartExtraButton's metadata and API are visible in `/cpbugfix dump`
+  and `/cpbugfix cpeq` without waiting for the heartbeat.
+- Refresh again at login and the first world entry after initialization.
+  Queue and RPC replay still run on BugFix's own load event only. WoW owns
+  SavedVariables writes to disk.
+
 ## 0.1.9 - 2026-11-30 (clear stale RPC results)
 
 - When a new RPC result is recorded, clear the previous result in the other

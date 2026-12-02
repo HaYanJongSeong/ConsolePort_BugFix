@@ -46,9 +46,9 @@ CPBugFixDB = {
 
 ## 생존 판별
 
-`session` 과 `beats` 는 디스크의 SV 파일만으로 "지금 기록 중인지"를 판별하기 위한
-값이다. 2초 하트비트가 `beats` 를 올리고 `savedAt`/스냅샷을 무조건 다시 쓰므로,
-파일을 두 번 읽어 `beats` 가 증가하면 살아 있는 기록이다.
+`session`과 `beats`는 스냅샷이 어느 로드에서 수집됐는지 보여 준다. 하트비트는
+`beats`, `savedAt`, 스냅샷을 메모리에서 갱신한다. 디스크 저장은 WoW가 담당하므로
+`savedAt`은 파일 저장 시각이 아니며 파일만으로 현재 기록 여부를 판별할 수 없다.
 
 ## 시점
 
@@ -56,7 +56,7 @@ CPBugFixDB = {
 | --- | --- |
 | 파일 로드 직후 | 등록만 (`ensureFrame()`). 기록 금지 — 0.1.8(P10) |
 | 자신의 `ADDON_LOADED` | `adoptSaved()` → `initOnce()`(세션 생성 + 스냅샷 1회 + hover 강제, 중복 실행 방지) → 큐·RPC |
-| 그 이후 강제 기록 | `PLAYER_LOGIN`, 세션 첫 `PLAYER_ENTERING_WORLD` |
+| 초기화 후 감시 대상의 `ADDON_LOADED` | 강제 스냅샷 + hover 강제 (큐·RPC 재실행 없음) |
 | `PLAYER_LOGIN` | 강제 스냅샷 + hover 강제 |
 | 세션 첫 `PLAYER_ENTERING_WORLD` | 강제 스냅샷 + hover 강제 |
 | 이후 `PLAYER_ENTERING_WORLD` | 기록하지 않음 |

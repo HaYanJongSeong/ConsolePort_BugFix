@@ -179,7 +179,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.9', 'A: module loaded, version 0.1.9')
+	check(M ~= nil and M.Version == '0.1.10', 'A: module loaded, version 0.1.10')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -191,7 +191,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.9', 'A: diag.version is 0.1.9')
+	check(d.version == '0.1.10', 'A: diag.version is 0.1.10')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -599,7 +599,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.9', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.10', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -640,7 +640,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.9', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.10', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -892,7 +892,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.9', 'M: code version is 0.1.9')
+	check(M ~= nil and M.Version == '0.1.10', 'M: code version is 0.1.10')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -972,8 +972,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.9',
-		'O1: file scope completed despite a rejected event (version 0.1.9)')
+	check(M ~= nil and M.Version == '0.1.10',
+		'O1: file scope completed despite a rejected event (version 0.1.10)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -992,7 +992,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.9',
+	check(M2 ~= nil and M2.Version == '0.1.10',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1075,6 +1075,65 @@ do
 		'P: the heartbeat starts only after adoption and lands in the global')
 	check(rawget(_G, 'CPBugFixDB') == g,
 		'P: the global is still our table after the heartbeat')
+end
+
+--------------------------------------------------------------------------------
+-- Q: /reload, with SmartExtraButton finishing after BugFix
+--------------------------------------------------------------------------------
+do
+	local smart = 'ConsolePort_SmartExtraButton'
+	local loaded, versions = {}, {}
+	local seed = {
+		diag = { at = 1, session = '1-abcdef', beats = 9,
+			loadedAddons = { [smart] = { loaded = true, version = '0.7.0' } },
+			smart = { cpeq = { version = '0.7.0' } } },
+		rpc = { id = 'replay', cmd = '/cpbugfix cpeq' },
+		rpcDone = true,
+		rpcResult = { id = 'replay', at = 1, lines = { 'old 0.7.0' } },
+	}
+	local T, M = loadMod({ sv = seed, loaded = loaded, versions = versions })
+	T.fire('ADDON_LOADED', smart)
+	T.fire('PLAYER_LOGIN')
+	T.fire('PLAYER_ENTERING_WORLD', false)
+	check(M.GetDiag() == nil and _G.CPBugFixDB == seed,
+		'Q: events before adoption leave the parsed snapshot alone')
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local db = _G.CPBugFixDB
+	local d, r = db.diag, db.rpcResult
+	local session = d.session
+	check(d == seed.diag and d.smart.cpeq == false,
+		'Q: bootstrap replaces the persisted Smart snapshot with live data')
+	check(r.at == 100 and r.lines[1]:find('version=none', 1, true) ~= nil,
+		'Q: persisted RPC intentionally replays at bootstrap before Smart loads')
+
+	stub.now = 101
+	loaded[smart], versions[smart] = true, '0.7.1'
+	_G.CPEQ = { Version = '0.7.1', GetCastMode = function() return 'late-cast' end }
+	T.fire('ADDON_LOADED', smart)
+	check(d.at == 101 and d.smartAt == 101 and d.loadedAddons[smart].loaded
+		and d.loadedAddons[smart].version == '0.7.1',
+		'Q: watched ADDON_LOADED immediately captures newly loaded TOC metadata')
+	check(type(d.smart.cpeq) == 'table' and d.smart.cpeq.version == '0.7.1',
+		'Q: watched ADDON_LOADED immediately captures the late CPEQ API')
+	check(d.session == session and d.beats == 0 and db.rpcResult == r,
+		'Q: late capture neither restarts the session nor replays RPC')
+	T.clearPrints()
+	T.cmd('dump')
+	T.cmd('cpeq')
+	check(T.out():find('SXB=0.7.1', 1, true) ~= nil
+		and T.out():find('CPBugFix cpeq: version=0.7.1 cast=late-cast', 1, true) ~= nil,
+		'Q: actual slash diagnostics show fresh TOC and API versions before heartbeat')
+
+	stub.now = 102
+	_G.CPEQ.GetBindingKey = function() return 'PAD4' end
+	T.fire('PLAYER_LOGIN')
+	check(d.at == 102 and d.smart.cpeq.bindingKey == 'PAD4',
+		'Q: login captures API state that became available after addon load')
+	stub.now = 103
+	_G.CPEQ.GetStep = function() return 2 end
+	T.fire('PLAYER_ENTERING_WORLD', true)
+	check(d.at == 103 and d.smart.cpeq.step == 2 and db.rpcResult == r,
+		'Q: first reload PEW refreshes again without replaying RPC')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

@@ -25,7 +25,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.9'
+M.Version = '0.1.10'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -490,9 +490,9 @@ local function buildSmart()
 	return s
 end
 
--- Always rewritten. The heartbeat changes diag.at/diag.beats on every 2 s tick,
--- so value comparison would save nothing; an unconditional write makes a fresh
--- SavedVariables file proof that the recorder is alive.
+-- Always rewritten in memory. The heartbeat changes diag.at/diag.beats on
+-- every 2 s tick, so value comparison would save nothing. The client owns
+-- SavedVariables serialization.
 local function snapshotSmart()
 	local d = ensureDiag()
 	local ok, s = pcall(buildSmart)
@@ -1001,9 +1001,19 @@ local function handleEvent(_, event, arg1)
 			end
 			queueRun()
 			rpcRun()
+		elseif bootstrapped then
+			-- A watched addon may finish loading after our initial snapshot.
+			-- Refresh diagnostics only; queue/RPC belong to our own load event.
+			for _, name in ipairs(ADDONS) do
+				if arg1 == name then
+					record(true)
+					break
+				end
+			end
 		end
 		return
 	end
+	if not bootstrapped then return end
 	if event == 'PLAYER_LOGIN' then
 		record(true)
 		return
@@ -1131,4 +1141,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.9'
+M.Version = '0.1.10'
