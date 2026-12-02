@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11 - 2026-12-02
+
+- Record the Smart icon snapshot in `diag.smart.icon` on the existing heartbeat. `status` and `dump` show the latest recorded sample; WoW still controls disk serialization.
+
 ## 0.1.10 - 2026-12-02 (refresh diagnostics for late-loading addons)
 
 - Refresh the in-memory snapshot when a watched addon finishes loading after

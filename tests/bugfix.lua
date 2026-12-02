@@ -179,7 +179,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.10', 'A: module loaded, version 0.1.10')
+	check(M ~= nil and M.Version == '0.1.11', 'A: module loaded, version 0.1.11')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -191,7 +191,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.10', 'A: diag.version is 0.1.10')
+	check(d.version == '0.1.11', 'A: diag.version is 0.1.11')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -599,7 +599,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.10', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.11', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -640,7 +640,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.10', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.11', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -743,8 +743,11 @@ do
 	check(#_G.CPBugFixDB.queueLog == 20, 'K: queueLog is capped at 20')
 	check(_G.CPBugFixDB.queueLog[1].cmd == 'old13',
 		'K: the oldest log entries are dropped first')
-	-- 0.1.7: status is 6 lines now (eventsSkipped was added), 10 x 6 = 60.
-	check(#T2.prints == 60, 'K: at most 10 queued commands are executed')
+	local commands = 0
+	for _, line in ipairs(T2.prints) do
+		if line:find('CPBugFix: version=', 1, true) == 1 then commands = commands + 1 end
+	end
+	check(commands == 10, 'K: exactly 10 queued commands are executed')
 	check(#_G.CPBugFixDB.queue == 0, 'K: an oversized queue is emptied too')
 end
 
@@ -892,7 +895,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.10', 'M: code version is 0.1.10')
+	check(M ~= nil and M.Version == '0.1.11', 'M: code version is 0.1.11')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -972,8 +975,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.10',
-		'O1: file scope completed despite a rejected event (version 0.1.10)')
+	check(M ~= nil and M.Version == '0.1.11',
+		'O1: file scope completed despite a rejected event (version 0.1.11)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -992,7 +995,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.10',
+	check(M2 ~= nil and M2.Version == '0.1.11',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1134,6 +1137,37 @@ do
 	T.fire('PLAYER_ENTERING_WORLD', true)
 	check(d.at == 103 and d.smart.cpeq.step == 2 and db.rpcResult == r,
 		'Q: first reload PEW refreshes again without replaying RPC')
+end
+
+-- R: Smart icon reads use the regular recorder; commands show the captured data.
+do
+	local T, M = loadMod({ isSecret = function(v) return v == 'SECRET' end })
+	local supplied = { anchor = 'ActualSlot', slotShown = true, slotVisible = false,
+		hideReason = 'no-texture', appliedItem = 'item:42', candidate = 'item:43',
+		texture = 'SECRET', extraField = 'ignore' }
+	_G.CPEQ = { GetIconSnapshot = function() return supplied end }
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local d = M.GetDiag()
+	local icon = d.smart.icon
+	check(type(icon) == 'table', 'R: icon stored in latest diag.smart')
+	if type(icon) == 'table' then
+		check(icon.anchor == 'ActualSlot' and icon.slotShown == true
+			and icon.slotVisible == false and icon.appliedItem == 'item:42'
+			and icon.candidate == 'item:43' and icon.texture == nil and icon.extraField == nil,
+			'R: scalar allowlist preserves false and drops secrets')
+		supplied.anchor = 'LaterSlot'
+		T.clearPrints()
+		T.cmd('status')
+		T.cmd('dump')
+		local out = T.out()
+		check(out:find('anchor=ActualSlot', 1, true) and not out:find('LaterSlot', 1, true)
+			and out:find('slotVisible=false', 1, true), 'R: commands report recorded, not resampled')
+		T.update(2)
+		check(d.beats == 1 and d.smart.icon.anchor == 'LaterSlot', 'R: normal heartbeat refreshes icon')
+		_G.CPEQ.GetIconSnapshot = function() error('unavailable') end
+		T.update(2)
+		check(d.beats == 2 and d.smart.icon == false, 'R: broken provider drops stale icon without blocking heartbeat')
+	end
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

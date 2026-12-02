@@ -25,7 +25,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.10'
+M.Version = '0.1.11'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -476,9 +476,39 @@ local function bindingSummary()
 	return out
 end
 
+-- 공개 API에서 알려진 스칼라만 복사한다. 구버전이면 false.
+local ICON_FIELDS = {
+	'version', 'iconEnabled', 'refreshPending', 'anchor', 'anchorPoint',
+	'slot', 'slotSource', 'source', 'texture', 'hideReason',
+	'slotShown', 'slotVisible', 'slotStrata', 'slotLevel', 'slotEffectiveAlpha',
+	'overlayShown', 'overlayVisible', 'overlayStrata', 'overlayLevel', 'overlayEffectiveAlpha',
+	'candidate', 'candidateActive', 'appliedCandidate', 'appliedItem', 'appliedSpell', 'appliedAction',
+	'buttonType', 'buttonShown', 'buttonVisible', 'driver', 'driverState',
+	'bindingKey', 'appliedBindingKey', 'bindingPending', 'bindingBase', 'bindingEffective',
+}
+
+local function smartIcon()
+	local api = rawget(_G, 'CPEQ')
+	if not readable(api) or type(api) ~= 'table' then return false end
+	local ok, fn = pcall(function() return api.GetIconSnapshot end)
+	if not ok or not readable(fn) then return false end
+	local got, icon = safeCall(fn)
+	if not got or not readable(icon) or type(icon) ~= 'table' then return false end
+	local out = {}
+	for _, key in ipairs(ICON_FIELDS) do
+		local read, v = pcall(function() return icon[key] end)
+		if read and readable(v) then
+			local t = type(v)
+			if t == 'string' or t == 'number' or t == 'boolean' then out[key] = v end
+		end
+	end
+	return out
+end
+
 local function buildSmart()
 	local s = {}
 	s.cpeq = cpeqSummary()
+	s.icon = smartIcon()
 	s.button = buttonSummary(rawget(_G, 'CPEQButton'))
 	s.clearButton = buttonSummary(rawget(_G, 'CPEQClearButton'))
 	s.binding = bindingSummary()
@@ -584,6 +614,27 @@ local function smartLine(s)
 		oneline(d.mode), oneline(s.bindPAD4), oneline(s.inCombat))
 end
 
+-- 상태 출력은 재조회하지 않고 같은 하트비트 레코드를 사용한다.
+local function smartIconLines(lines, d, prefix)
+	local icon = type(d.smart) == 'table' and d.smart.icon
+	local base = prefix .. ' smartIcon(recordedAt=' .. oneline(d.smartAt) .. '): '
+	if type(icon) ~= 'table' then
+		lines[#lines + 1] = base .. 'unavailable'
+		return lines
+	end
+	local row = {}
+	for _, key in ipairs(ICON_FIELDS) do
+		local v = icon[key]
+		row[#row + 1] = key .. '=' .. (v == nil and 'unknown' or oneline(tostring(v)))
+		if #row == 6 then
+			lines[#lines + 1] = base .. table.concat(row, ' ')
+			row = {}
+		end
+	end
+	if #row > 0 then lines[#lines + 1] = base .. table.concat(row, ' ') end
+	return lines
+end
+
 local USAGE = 'CPBugFix: /cpbugfix state | key | macro | cpeq | click | rpc | status | dump | clear'
 
 local function statusLines()
@@ -597,7 +648,7 @@ local function statusLines()
 	local h = type(d.hover) == 'table' and d.hover or {}
 	local b = type(d.bindings) == 'table' and d.bindings or {}
 	local u = type(d.units) == 'table' and d.units or {}
-	return {
+	return smartIconLines({
 		('CPBugFix: version=%s at=%s errors=%d'):format(
 			M.Version, tostring(d.at), #(db.errors or {})),
 		('CPBugFix: session=%s beats=%s savedAt=%s'):format(
@@ -609,7 +660,7 @@ local function statusLines()
 			tostring(u.softfriend), tostring(u.softinteract), tostring(u.mouseover)),
 		'CPBugFix: hover=' .. oneline(h.frame) .. ' tooltip=' .. oneline(h.tooltip),
 		('CPBugFix: eventsSkipped=%d'):format(eventsSkipped),
-	}
+	}, d, 'CPBugFix:')
 end
 
 local function dumpLines()
@@ -623,7 +674,7 @@ local function dumpLines()
 	local u = type(d.units) == 'table' and d.units or {}
 	local errs = db.errors or {}
 	local lastErr = errs[#errs]
-	return {
+	return smartIconLines({
 		('CPBugFix dump: at=%s errors=%d v=%s beats=%s session=%s'):format(
 			tostring(d.at), #errs, tostring(d.version), tostring(d.beats or 0),
 			oneline(d.session)),
@@ -646,7 +697,7 @@ local function dumpLines()
 		'CPBugFix dump: smart=' .. smartLine(d.smart),
 		'CPBugFix dump: tooltip=' .. oneline(h.tooltip),
 		'CPBugFix dump: lastError=' .. (lastErr and oneline(lastErr.msg) or 'none'),
-	}
+	}, d, 'CPBugFix dump:')
 end
 
 local function clearLines()
@@ -1141,4 +1192,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.10'
+M.Version = '0.1.11'

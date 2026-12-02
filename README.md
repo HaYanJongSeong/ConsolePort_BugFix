@@ -20,11 +20,13 @@ ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 �
 `/reload` 때 저장하므로 파일의 `beats`가 그대로여도 현재 기록이 멈췄다는 뜻은 아니다.
 `diag.version`(자기 버전)과 `diag.savedAt`(마지막 기록 시각)도 함께 기록한다.
 
+Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `recordedAt` 시점의 메모리 샘플을 보여준다. 디스크 파일은 WoW가 마지막으로 저장한 기록이며 실시간 상태가 아니다.
+
 ## 기록 내용
 
 `CPBugFixDB.diag` (최신 스냅샷만 유지, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.10`).
+- `version` — 이 애드온 버전(현재 `0.1.11`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.

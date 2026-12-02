@@ -81,3 +81,7 @@ CPBugFixDB = {
 - 히스토리 배열: SV 파일 크기와 병합 비용 때문에 최신 값만 남긴다.
 - smart 서명 비교 후 조건부 쓰기: 하트비트가 매 2초 값을 바꾸므로 이득이 없어
   무조건 쓰기로 바꿨다.
+
+### Smart 아이콘 기록
+
+`CPBugFixDB.diag.smart.icon`은 Smart의 공개 API가 반환한 스칼라만 복사한다. API가 없거나 실패하면 `false`다. `status`와 `dump`의 `recordedAt`은 `diag.smartAt`과 같으며, 명령 실행 시점에 다시 읽지 않는다. `version`은 샘플을 제공한 Smart 런타임 버전이다. `diag`는 게임 실행 중 메모리에서 갱신되고, 디스크의 SavedVariables는 WoW가 마지막으로 직렬화한 기록이다. 강제 저장하지 않는다.
