@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.13 - 2026-12-02
+
+- Retail `GetMouseFoci()`의 첫 프레임으로 hover 이름과 부모 체인을 기록한다.
+  첫 항목이 유효하지 않으면 `GetMouseFocus()`로 폴백하며 잘못된 항목은 건너뛴다.
+- 전투 상태를 읽을 수 없으면 `click`을 거부한다. 오류 없이 반환한 `Click`은
+  호출만 보고하며 게임 동작 성공을 뜻하지 않는다. RPC 재실행 방식은 바꾸지 않았다.
+
 ## 0.1.12 - 2026-12-02
 
 - Refresh the current diagnostic snapshot on `PLAYER_LOGOUT` without waiting for the heartbeat. WoW still controls disk serialization.

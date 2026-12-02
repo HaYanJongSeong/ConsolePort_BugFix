@@ -77,7 +77,8 @@ local function resetGlobals(opts)
 		local h = opts.hover
 		_G.GetMouseFocus = h.throwFocus and function() error('focus boom') end
 			or function() return h.focus end
-		if h.foci then _G.GetMouseFoci = function() return h.foci end end
+		if h.modernOnly then _G.GetMouseFocus = nil end
+		_G.GetMouseFoci = h.foci and function() return h.foci end or nil
 		if h.tooltipText ~= nil then
 			_G.GameTooltip = _G.GameTooltip or {}
 			_G.GameTooltip.IsShown = function() return h.tooltipShown ~= false end
@@ -95,7 +96,8 @@ local function resetGlobals(opts)
 	_G.CPEQButton = opts.button
 	_G.CPEQClearButton = opts.clearButton
 	_G.CPEQDB = opts.cpeqdb
-	_G.InCombatLockdown = function() return opts.inCombat == true end
+	_G.InCombatLockdown = opts.combatRead or function() return opts.inCombat == true end
+	if opts.noCombatAPI then _G.InCombatLockdown = nil end
 	-- 0.1.7 event registration guard (C_EventUtils.IsEventValid).
 	if opts.invalidEvents then
 		_G.C_EventUtils = {
@@ -179,7 +181,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.12', 'A: module loaded, version 0.1.12')
+	check(M ~= nil and M.Version == '0.1.13', 'A: module loaded, version 0.1.13')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -192,7 +194,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.12', 'A: diag.version is 0.1.12')
+	check(d.version == '0.1.13', 'A: diag.version is 0.1.13')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -295,7 +297,7 @@ do
 	check(next(writes) == nil, 'C: under 0.25 s nothing is written')
 	T.update(0.2)
 	check(next(writes) == nil, 'C: an unchanged hover writes nothing')
-	hover.focus = fr('OtherButton', 'Button', top)
+	hover.foci[1] = fr('OtherButton', 'Button', top)
 	T.update(0.25)
 	check(writes.frame == 1 and store.frame == 'OtherButton',
 		'C: a changed hover frame is written once')
@@ -375,6 +377,24 @@ do
 	local ok = pcall(M3.SnapshotHover, true)
 	check(ok and _G.CPBugFixDB.diag.hover.frame == false,
 		'F: a throwing GetMouseFocus is pcall guarded')
+
+	local focus = fr()
+	function focus:GetName() return 'Focus' end
+	function focus:GetParent() return fr() end
+	local T4 = loadMod({ hover = { modernOnly = true, foci = { focus } } })
+	local modern = _G.CPBugFixDB.diag.hover
+	check(modern.frame == 'Focus' and modern.foci == 'Focus'
+		and modern.parentChain == 'Focus(Button)>SecretName(Button)',
+		'F: GetMouseFoci alone supplies the hover frame and parent chain')
+
+	local unreadable = setmetatable({}, { __index = function() error('bad focus') end })
+	local T5 = loadMod({ hover = { foci = { unreadable, 42, focus }, focus = fr() },
+		sv = { rpc = { id = 'foci', cmd = '/cpbugfix state' } } })
+	T5.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local malformed = _G.CPBugFixDB.diag.hover
+	check(malformed.frame == 'SecretName' and malformed.foci == 'Focus',
+		'F: malformed first focus falls back to legacy without promoting later foci')
+	check(_G.CPBugFixDB.rpcDone == true, 'F: malformed focus does not strand bootstrap RPC')
 end
 
 --------------------------------------------------------------------------------
@@ -600,7 +620,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.12', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.13', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -641,7 +661,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.12', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.13', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -671,8 +691,9 @@ do
 	T.clearPrints(); T.cmd('click TestButton')
 	check(#clicks == 1 and clicks[1] == 'LeftButton',
 		'J: click calls LeftButton exactly once')
-	check(T.out():find('clicked TestButton', 1, true) ~= nil,
-		'J: click success is reported')
+	check(T.out():find('called TestButton:Click(LeftButton)', 1, true) ~= nil
+		and T.out():find('action not verified', 1, true) ~= nil,
+		'J: a non-throwing Click reports the call, not a successful action')
 	check(#T.frames == 1, 'J: click creates no frame')
 	T.clearPrints(); T.cmd('click TestCheck')
 	check(#clicks == 2, 'J: a CheckButton is clickable')
@@ -696,6 +717,29 @@ do
 	T2.clearPrints(); T2.cmd('click TestButton')
 	check(#clicks2 == 0 and T2.out():find('in combat', 1, true) ~= nil,
 		'J: click in combat is refused with a message')
+
+	for _, case in ipairs({
+		{ label = 'missing', noCombatAPI = true },
+		{ label = 'throwing', combatRead = function() error('combat boom') end },
+		{ label = 'nil', combatRead = function() return nil end },
+		{ label = 'non-boolean', combatRead = function() return 0 end },
+		{ label = 'secret', isSecret = function(v) return v == false end },
+	}) do
+		local calls = {}
+		case.buttons = { TestButton = newButton('TestButton', 'Button', calls) }
+		case.sv = {
+			queue = { '/cpbugfix click TestButton' },
+			rpc = { id = case.label, cmd = '/cpbugfix click TestButton' },
+		}
+		local T3 = loadMod(case)
+		T3.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+		T3.clearPrints(); T3.cmd('click TestButton')
+		local db = _G.CPBugFixDB
+		check(#calls == 0 and T3.out():find('combat state unavailable', 1, true) ~= nil
+			and db.queueLog[1].ok == false and db.rpcResult.ok == false
+			and db.rpcResult.reason == 'combat state unavailable',
+			'J: slash, queue and RPC refuse ' .. case.label .. ' combat state')
+	end
 end
 
 --------------------------------------------------------------------------------
@@ -896,7 +940,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.12', 'M: code version is 0.1.12')
+	check(M ~= nil and M.Version == '0.1.13', 'M: code version is 0.1.13')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -976,8 +1020,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.12',
-		'O1: file scope completed despite a rejected event (version 0.1.12)')
+	check(M ~= nil and M.Version == '0.1.13',
+		'O1: file scope completed despite a rejected event (version 0.1.13)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -996,7 +1040,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.12',
+	check(M2 ~= nil and M2.Version == '0.1.13',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1162,7 +1206,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.12' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.13' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 

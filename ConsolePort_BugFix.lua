@@ -26,7 +26,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.12'
+M.Version = '0.1.13'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -266,55 +266,57 @@ end
 
 -- Mouse-hover snapshot. Every read is pcall guarded and secret strings are
 -- dropped. Nothing creates, moves, shows or hides a frame.
-local function callText(fn, ...)
-	local ok, v = safeCall(fn, ...)
-	if not ok then return nil end
-	return text(v)
-end
-
-local function frameLabel(f)
-	if f == nil or not readable(f) then return nil end
-	local name = callText(f.GetName, f)
-	if name then return name end
-	local obj = callText(f.GetObjectType, f) or 'Frame'
-	return 'unnamed:' .. obj
+local function objectMethod(obj, method)
+	local kind = type(obj)
+	if (kind ~= 'table' and kind ~= 'userdata') or not readable(obj) then return nil end
+	local ok, fn = safeCall(function() return obj[method] end)
+	if ok and type(fn) == 'function' and readable(fn) then return fn end
 end
 
 local function readField(obj, method)
-	if obj == nil or not readable(obj) then return nil end
-	local fn = obj[method]
-	if type(fn) ~= 'function' then return nil end
+	local fn = objectMethod(obj, method)
+	if not fn then return nil end
 	local ok, v = safeCall(fn, obj)
 	if not ok or not readable(v) then return nil end
 	return v
 end
 
-local function parentChain(f)
+local function frameLabel(f)
+	local nameFn = objectMethod(f, 'GetName')
+	local typeFn = objectMethod(f, 'GetObjectType')
+	if not nameFn and not typeFn then return nil end
+	local _, name = safeCall(nameFn, f)
+	local _, obj = safeCall(typeFn, f)
+	obj = text(obj) or 'Frame'
+	return text(name) or 'unnamed:' .. obj, obj
+end
+
+local function parentChain(f, label, obj)
 	local parts = {}
-	local cur = f
-	for _ = 1, 4 do -- the hovered frame plus three parent steps
-		if cur == nil or not readable(cur) then break end
-		local label = frameLabel(cur)
-		local obj = text((readField(cur, 'GetObjectType'))) or 'Frame'
-		parts[#parts + 1] = (label or 'unnamed:' .. obj) .. '(' .. obj .. ')'
-		cur = readField(cur, 'GetParent')
+	for i = 1, 4 do -- the hovered frame plus three parent steps
+		if not label then break end
+		parts[#parts + 1] = label .. '(' .. obj .. ')'
+		if i == 4 then break end
+		f = readField(f, 'GetParent')
+		label, obj = frameLabel(f)
 	end
 	if #parts == 0 then return nil end
 	return table.concat(parts, '>')
 end
 
-local function fociText()
+local function mouseFoci()
 	local getFoci = rawget(_G, 'GetMouseFoci')
 	if type(getFoci) ~= 'function' then return nil end
 	local ok, list = safeCall(getFoci)
 	if not ok or not readable(list) or type(list) ~= 'table' then return nil end
-	local parts = {}
-	for i = 1, math.min(#list, HOVER_FOCI_MAX) do
-		local label = frameLabel(list[i])
+	local parts, first, firstLabel, firstType = {}
+	for i = 1, HOVER_FOCI_MAX do
+		local f = rawget(list, i)
+		local label, obj = frameLabel(f)
+		if i == 1 and label then first, firstLabel, firstType = f, label, obj end
 		if label then parts[#parts + 1] = label end
 	end
-	if #parts == 0 then return nil end
-	return table.concat(parts, ',')
+	return first, firstLabel, firstType, #parts > 0 and table.concat(parts, ',') or nil
 end
 
 local function tooltipText()
@@ -349,10 +351,15 @@ local function snapshotHover(force)
 		h = {}
 		d.hover = h
 	end
-	local ok, focus = safeCall(rawget(_G, 'GetMouseFocus'))
-	local frameName = hoverField(frameLabel(ok and focus or nil))
-	local foci = hoverField(fociText())
-	local chain = hoverField(parentChain(focus))
+	local focus, label, obj, fociText = mouseFoci()
+	if not label then
+		local _, legacy = safeCall(rawget(_G, 'GetMouseFocus'))
+		focus = legacy
+		label, obj = frameLabel(focus)
+	end
+	local frameName = hoverField(label)
+	local foci = hoverField(fociText)
+	local chain = hoverField(parentChain(focus, label, obj))
 	local tip = hoverField(tooltipText())
 	if force then
 		forceHover(h, frameName, foci, chain, tip)
@@ -791,13 +798,21 @@ local function isButton(obj)
 	return t == 'Button' or t == 'CheckButton'
 end
 
+local function clickCombatState()
+	local ok, inCombat = safeCall(rawget(_G, 'InCombatLockdown'))
+	if not ok or type(inCombat) ~= 'boolean' or not readable(inCombat) then return nil end
+	return inCombat
+end
+
 local function clickLines(arg)
 	local name = arg or ''
 	if name == '' then
 		return { 'CPBugFix: click <buttonName> required' }, false, 'missing button name'
 	end
-	if readBool(rawget(_G, 'InCombatLockdown')) then
-		return { 'CPBugFix: click ' .. name .. ' rejected (in combat)' }, false, 'in combat'
+	local inCombat = clickCombatState()
+	if inCombat ~= false then
+		local reason = inCombat and 'in combat' or 'combat state unavailable'
+		return { 'CPBugFix: click ' .. name .. ' rejected (' .. reason .. ')' }, false, reason
 	end
 	local obj = rawget(_G, name)
 	if not isButton(obj) then
@@ -807,7 +822,7 @@ local function clickLines(arg)
 	if not okc then
 		return { 'CPBugFix: click ' .. name .. ' failed: ' .. tostring(err) }, false, 'click failed'
 	end
-	return { 'CPBugFix: clicked ' .. name .. ' (LeftButton)' }, true, nil
+	return { 'CPBugFix: called ' .. name .. ':Click(LeftButton) (action not verified)' }, true, nil
 end
 
 -- Normalise one {id,cmd} request or an array of them.
@@ -959,7 +974,9 @@ local function rpcAllowed(rest)
 	local cmd = (tostring(rest):match('^%s*(%S*)') or ''):lower()
 	if RPC_CMDS[cmd] then return true, nil end
 	if cmd == 'click' then
-		if readBool(rawget(_G, 'InCombatLockdown')) then
+		local inCombat = clickCombatState()
+		if inCombat == nil then return false, 'combat state unavailable' end
+		if inCombat then
 			return false, 'click not allowed while in combat'
 		end
 		return true, nil
@@ -1191,4 +1208,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.12'
+M.Version = '0.1.13'

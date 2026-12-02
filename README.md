@@ -30,7 +30,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 `CPBugFixDB.diag` (현재 로드의 최신 스냅샷, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.12`).
+- `version` — 이 애드온 버전(현재 `0.1.13`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -43,6 +43,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
   `mouseover`.
 - `hover` — 마우스 아래 프레임 이름(`unnamed:<타입>` 폴백), `GetMouseFoci()` 상위 5개,
   프레임 + 부모 3단계 체인, 표시 중인 `GameTooltipTextLeft1` 첫 줄. 값이 없으면 `false`.
+  이름과 부모 체인은 `GetMouseFoci()`의 첫 항목을 기준으로 하며, 유효하지 않으면 `GetMouseFocus()`를 사용한다.
 - `smart` — ConsolePort/SmartExtraButton 읽기 전용 요약(모두 pcall·시크릿 가드):
   - `cpeq` — `CPEQ.Version`, `GetCastMode()`, `GetBindingKey()`, `GetStep()` 계열.
   - `button` — `_G.CPEQButton` 의 `GetAttribute('type'|'step'|'macrotext'|'macroItem1'|
@@ -78,7 +79,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 /cpbugfix key [키]        GetBindingAction(키) 결과(기본 PAD4)
 /cpbugfix macro [이름]    GetMacroIndexByName/GetMacroBody 결과(기본 CPEQ_Y)
 /cpbugfix cpeq            diag.smart 요약(최대 5줄)
-/cpbugfix click <버튼명>  _G[버튼명]이 버튼이고 전투 중이 아니면 LeftButton 1회.
+/cpbugfix click <버튼명>  _G[버튼명]이 버튼이고 비전투 상태가 확인되면 Click('LeftButton') 1회 호출.
                           전투 중이면 거부 메시지. 다른 프레임·보호 설정 변경 없음.
 /cpbugfix rpc             rpc/rpcResult 상태 요약(읽기 전용)
 /cpbugfix status          버전·기록 시각·세션·beats·오류 수·PAD4/유닛/hover 요약
@@ -110,7 +111,7 @@ CPBugFixDB.queue = {
 - 결과는 채팅에 한 줄씩 출력하고, 실행 후 `queue` 는 빈 배열로 비운다.
 - `CPBugFixDB.queueLog` 에 `{ at, cmd, ok, reason }` 를 최근 20개까지 남긴다.
 
-`click` 은 큐에서도 전투 중이면 거부된다. 큐는 로그인 시점에 한 번만 실행되므로
+`click` 은 큐에서도 전투 중이거나 전투 상태를 읽을 수 없으면 거부된다. 큐는 로그인 시점에 한 번만 실행되므로
 재실행이 필요하면 다시 로그인한다.
 
 ## RPC 왕복 프로토콜(MCP 느낌)
@@ -154,9 +155,10 @@ CPBugFixDB.rpcDone = true
 ```
 
 - 허용: `/cpbugfix` 로 시작하는 `state`, `key`, `macro`, `cpeq`, `status`, `dump`.
-  `click` 은 `InCombatLockdown() == false` 일 때만 허용.
+  `click` 은 `InCombatLockdown()` 에서 읽을 수 있는 `false` 를 반환할 때만 허용.
+  `click` 결과의 `ok = true` 는 `Click` 호출이 오류 없이 반환됐다는 뜻이며, 게임 동작 성공은 확인하지 않는다.
 - 거부: `SetBinding`, CVar, 다른 슬래시 명령, 허용 목록 밖의 `/cpbugfix` 명령,
-  전투 중 `click`. `ok = false` 와 `reason` 이 기록된다.
+  전투 중이거나 전투 상태를 읽을 수 없을 때의 `click`. `ok = false` 와 `reason` 이 기록된다.
 - `rpc` 는 처리 후에도 **지우지 않는다**(요청을 확인할 수 있게). 따라서 다음 로그인
   에도 같은 요청이 다시 실행된다. 중복 실행을 원하지 않으면 응답을 읽은 뒤
   `CPBugFixDB.rpc = nil` 로 정리한다.
@@ -174,7 +176,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=230 failed=0`.
+현재 기준: `passed=257 failed=0`.
 
 배포:
 
