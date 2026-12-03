@@ -181,7 +181,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.13', 'A: module loaded, version 0.1.13')
+	check(M ~= nil and M.Version == '0.1.14', 'A: module loaded, version 0.1.14')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -194,7 +194,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.13', 'A: diag.version is 0.1.13')
+	check(d.version == '0.1.14', 'A: diag.version is 0.1.14')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -620,7 +620,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.13', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.14', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -661,7 +661,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.13', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.14', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -940,7 +940,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.13', 'M: code version is 0.1.13')
+	check(M ~= nil and M.Version == '0.1.14', 'M: code version is 0.1.14')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1020,8 +1020,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.13',
-		'O1: file scope completed despite a rejected event (version 0.1.13)')
+	check(M ~= nil and M.Version == '0.1.14',
+		'O1: file scope completed despite a rejected event (version 0.1.14)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -1040,7 +1040,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.13',
+	check(M2 ~= nil and M2.Version == '0.1.14',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1206,7 +1206,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.13' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.14' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1239,6 +1239,81 @@ do
 		T.update(2)
 		check(d.beats == 2 and d.smart.icon == false, 'R: broken provider drops stale icon without blocking heartbeat')
 	end
+end
+
+-- S: Crossbar render reads and effective route are observed independently.
+do
+	local T, M = loadMod({ isSecret = function(v) return v == 'SECRET' end })
+	local slotName = 'ConsolePortGroupCrossbar_PAD4'
+	local glow = {
+		GetTextureFilePath = function() return 'Interface/Buttons/UI-ActionButton-Border' end,
+		GetDrawLayer = function() return 'OVERLAY', 1 end,
+		GetBlendMode = function() return 'ADD' end,
+		GetVertexColor = function() return 1, 0.8, 0.25 end,
+		IsShown = function() return true end,
+		IsVisible = function() return false end,
+	}
+	_G[slotName] = {
+		icon = {
+			GetTexture = function() return 42 end,
+			GetVertexColor = function() return 0.4, 'SECRET', 0.4 end,
+			IsDesaturated = function() return false end,
+			GetAlpha = function() return 0.7 end,
+			GetEffectiveAlpha = function() return 0.35 end,
+			IsShown = function() return true end,
+			IsVisible = function() return true end,
+		},
+		GetRegions = function(self) return self.icon, glow end,
+	}
+	local proxyName = 'ConsolePortLayerProxy1'
+	_G[proxyName] = { GetAttribute = function(_, attr)
+		if attr == 'type' then return 'click' end
+		if attr == 'clickbutton' then return { GetName = function() return slotName end } end
+		if attr == 'action' then error('SECRET') end
+		if attr == 'type1' then return 'SECRET' end
+	end }
+	local direct = 'CLICK CPEQButton:LeftButton'
+	local route = direct
+	_G.GetBindingAction = function(key, effective)
+		if key == 'PAD4' then return effective and route or 'BASE_PAD4' end
+		if key == 'ALT-PAD4' then return effective and 'CLICK '..slotName..':LeftButton' or '' end
+	end
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local d = M.GetDiag()
+	local crossbar = d.smart.crossbar or {}
+	local slot = crossbar[slotName] or {}
+	local icon = slot.icon or {}
+	local ready = slot.readinessGlow or {}
+	local input = d.smart.input or {}
+	check(icon.texture == 42 and icon.r == 0.4 and icon.g == nil and icon.b == 0.4
+		and icon.desaturated == false and icon.alpha == 0.7 and icon.effectiveAlpha == 0.35
+		and icon.shown and icon.visible, 'S: real icon fields are typed, independent and sanitized')
+	check(ready.shown == true and ready.visible == false, 'S: matching readiness region is observed')
+	check((input.PAD4 or {}).route == 'direct' and input.PAD4.base == 'BASE_PAD4'
+		and input.PAD4.effective == direct and (input['ALT-PAD4'] or {}).route == 'crossbar',
+		'S: effective direct and Crossbar commands are distinct')
+	route = 'CLICK '..proxyName..':LeftButton'
+	_G[slotName].icon.IsVisible = function() error('SECRET') end
+	T.fire('PLAYER_LOGOUT')
+	local db = _G.CPBugFixDB
+	local pad4 = (db.diag.smart.input or {}).PAD4 or {}
+	local proxy = pad4.proxy or {}
+	check(pad4.route == 'consoleport-proxy' and proxy.type == 'click' and proxy.clickbutton == slotName
+		and proxy.type1 == nil and proxy.action == nil and pad4.winner == nil,
+		'S: actual readable proxy attributes, no inferred winner')
+	local current = ((db.diag.smart.crossbar or {})[slotName] or {}).icon or {}
+	check(current.visible == nil and current.shown == true, 'S: failed getter leaves only its field unknown')
+	local leak = false
+	for _, err in ipairs(db.errors) do if err.msg:find('SECRET', 1, true) then leak = true end end
+	check(not leak, 'S: new readers never serialize exception payloads')
+	_G[slotName], _G[proxyName] = nil, nil
+	local T2 = loadMod({ sv = db })
+	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local saved = _G.CPBugFixDB
+	check(saved.previousDiag == d and (saved.previousDiag.smart.input or {}).PAD4 == pad4
+		and (((saved.previousDiag.smart.crossbar or {})[slotName] or {}).icon or {}).texture == 42
+		and not (saved.diag.smart.crossbar or {})[slotName],
+		'S: pre-serialization logout snapshot rotates with render and route fields intact')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

@@ -30,7 +30,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 `CPBugFixDB.diag` (현재 로드의 최신 스냅샷, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.13`).
+- `version` — 이 애드온 버전(현재 `0.1.14`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -186,3 +186,15 @@ scripts/deploy.sh
 
 `Interface/AddOns/ConsolePort_BugFix` 로 복사하고 저장소/설치본 sha256 일치를
 확인한다. 대상 경로는 `WOW_ADDONS` 환경변수로 바꿀 수 있다.
+
+### Crossbar 렌더링과 입력 경로
+
+- `diag.smart.crossbar`: Retail Y 슬롯(`ConsolePortGroupCrossbar_PAD4`, `CPB_PAD4`)별
+  실제 LAB 아이콘 텍스처, RGB, 탈색, 알파, 표시 상태를 기록한다. `readinessGlow`는
+  배포된 LAB의 퀘스트 준비 테두리와 읽을 수 있는 시각 속성이 일치할 때만 기록한다.
+- `diag.smart.input`: PAD4, ALT-PAD4 및 읽을 수 있는 Smart 적용/설정 키의 기본·유효
+  바인딩을 분리한다. 유효 명령이 직접 CPEQ 클릭, Crossbar 슬롯 클릭,
+  `ConsolePortLayerProxyN` 클릭인지 구분한다. 프록시는 읽을 수 있는 실제 속성만
+  기록한다. 이 값은 해당 버튼으로 향하는 바인딩의 관측값이며 최종 실행 결과가 아니다.
+- 누락 필드는 읽기 불가·미지원·미확인을 뜻한다. `shown=false`/`visible=false`는
+  실제로 거짓을 읽은 경우다. WoW가 저장하며 다음 로드에서 `previousDiag`로 회전한다.

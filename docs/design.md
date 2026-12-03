@@ -93,3 +93,25 @@ Retail 12.1.5.70961의 [생성 API 문서](https://github.com/Gethe/wow-ui-sourc
 ### Smart 아이콘 기록
 
 `CPBugFixDB.diag.smart.icon`은 Smart의 공개 API가 반환한 스칼라만 복사한다. API가 없거나 실패하면 `false`다. `status`와 `dump`의 `recordedAt`은 `diag.smartAt`과 같으며, 명령 실행 시점에 다시 읽지 않는다. `version`은 샘플을 제공한 Smart 런타임 버전이다. `diag`는 게임 실행 중 메모리에서 갱신되고, 디스크의 SavedVariables는 WoW가 마지막으로 직렬화한 기록이다. 강제 저장하지 않는다.
+
+## Crossbar render and input evidence (0.1.14)
+
+Miriam retail source inspected read-only: `ConsolePort_Bar/Controller/Manager/Manager.lua`
+(SHA-256 `704b94312aae5d13ef124eb7183bd3a65996fdc38eec271e3a9067ec381ef876`)
+and deployed `ConsolePort/Libs/External/LibActionButton-1.0/LibActionButton-1.0.lua`
+(SHA-256 `00acedd8d5a20713a57ce803ca30660a733738dab6f4078c679dfd3e6d359573`).
+Manager accepts the named Group and Cluster Y widgets; LAB draws on `button.icon`.
+Record both slots independently rather than equating a visible slot or the Smart
+presentation provider with the effective input binding. The readiness region is
+anonymous and held in a private LAB weak map. A unique region with the deployed
+border path, OVERLAY/1, ADD blend and gold RGB is reported as a signature match;
+no match, ambiguity or unreadable signature leaves it absent, not `false`.
+This does not identify a native proc glow or guarantee provider ownership.
+
+Use `GetBindingAction(key, false/true)` directly for base/effective commands.
+`ConsolePort/Controller/Layers.lua` constructs `ConsolePortLayerProxyN` buttons
+and wires tap behavior in secure scripts. Raw `GetAttribute` observations are not
+an execution trace; missing attributes are not synthesized from those scripts.
+Target frames are converted to readable names; no frame reference or raw read
+exception enters the new fields. Recording uses existing snapshot timing,
+including `PLAYER_LOGOUT`; it does not trigger reload or serialize to disk.

@@ -26,7 +26,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.13'
+M.Version = '0.1.14'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -511,10 +511,147 @@ local function smartIcon()
 	return out
 end
 
+-- Verified retail Manager candidates and LAB texture field. Neither frame
+-- visibility nor a binding command proves which secure action consumed input.
+local CROSSBAR_Y = 'ConsolePortGroupCrossbar_PAD4'
+local CLUSTER_Y = 'CPB_PAD4'
+
+-- Use a fixed error message: restricted APIs may throw an unreadable payload.
+local function observe(fn, ...)
+	if type(fn) ~= 'function' or not readable(fn) then return nil end
+	local ok, a, b, c = pcall(fn, ...)
+	if not ok then recordError('crossbar/input: read failed'); return nil end
+	if not readable(a) then a = nil end
+	if not readable(b) then b = nil end
+	if not readable(c) then c = nil end
+	return a, b, c
+end
+
+local function observedMember(obj, key)
+	if not readable(obj) or (type(obj) ~= 'table' and type(obj) ~= 'userdata') then return nil end
+	return observe(function() return obj[key] end)
+end
+
+local function observedCall(obj, method, ...)
+	return observe(observedMember(obj, method), obj, ...)
+end
+
+local function scalar(v)
+	local t = type(v)
+	if t == 'string' then return v:sub(1, SMART_MACRO_MAX) end
+	if t == 'number' and v == v and v > -math.huge and v < math.huge then return v end
+	if t == 'boolean' then return v end
+end
+
+local function regionSummary(region)
+	local r, g, b = observedCall(region, 'GetVertexColor')
+	return {
+		texture = scalar(observedCall(region, 'GetTexture')),
+		r = scalar(r), g = scalar(g), b = scalar(b),
+		desaturated = scalar(observedCall(region, 'IsDesaturated')),
+		alpha = scalar(observedCall(region, 'GetAlpha')),
+		effectiveAlpha = scalar(observedCall(region, 'GetEffectiveAlpha')),
+		shown = scalar(observedCall(region, 'IsShown')),
+		visible = scalar(observedCall(region, 'IsVisible')),
+	}
+end
+
+-- LAB keeps the actual quest-ready region in a private registry. Match the
+-- deployed signature, not merely any border or native spell proc overlay.
+local function readinessRegion(slot)
+	local get = observedMember(slot, 'GetRegions')
+	if type(get) ~= 'function' or not readable(get) then return nil end
+	local function inspect(...)
+		local matched
+		for i = 1, select('#', ...) do
+			local region = select(i, ...)
+			local layer, sublevel = observedCall(region, 'GetDrawLayer')
+			if layer == 'OVERLAY' and sublevel == 1 and observedCall(region, 'GetBlendMode') == 'ADD' then
+				local path = observedCall(region, 'GetTextureFilePath')
+				if type(path) ~= 'string' then path = observedCall(region, 'GetTexture') end
+				if type(path) == 'string' and path:lower():gsub('\\', '/') == 'interface/buttons/ui-actionbutton-border' then
+					local r, g, b = observedCall(region, 'GetVertexColor')
+					if r == 1 and type(g) == 'number' and math.abs(g - 0.8) < 0.001 and b == 0.25 then
+						if matched then return nil end -- ambiguous signature
+						matched = region
+					end
+				end
+			end
+		end
+		return matched and regionSummary(matched)
+	end
+	return observe(function() return inspect(get(slot)) end)
+end
+
+local function crossbarSummary()
+	local out = {}
+	for _, name in ipairs({ CROSSBAR_Y, CLUSTER_Y }) do
+		local slot = rawget(_G, name)
+		if readable(slot) and (type(slot) == 'table' or type(slot) == 'userdata') then
+			local icon = observedMember(slot, 'icon')
+			out[name] = {
+				shown = scalar(observedCall(slot, 'IsShown')),
+				visible = scalar(observedCall(slot, 'IsVisible')),
+				icon = icon and regionSummary(icon),
+				readinessGlow = readinessRegion(slot),
+			}
+		end
+	end
+	return out
+end
+
+local PROXY_ATTRIBUTES = { 'type', 'type1', 'type2', 'action', 'action1', 'action2',
+	'clickbutton', 'clickbutton1', 'clickbutton2' }
+
+local function proxySummary(name)
+	local obj = rawget(_G, name)
+	local get = observedMember(obj, 'GetAttribute')
+	if type(get) ~= 'function' then return nil end
+	local out = {}
+	for _, attr in ipairs(PROXY_ATTRIBUTES) do
+		local value = observe(get, obj, attr)
+		if attr:match('^clickbutton') and (type(value) == 'table' or type(value) == 'userdata') then
+			value = observedCall(value, 'GetName')
+		end
+		out[attr] = scalar(value)
+	end
+	return out
+end
+
+local function inputSummary(icon)
+	local out = {}
+	local get = rawget(_G, 'GetBindingAction')
+	local function capture(key)
+		if type(key) ~= 'string' or #key > 40 or not key:match('^[A-Z0-9%-]+$') or out[key] then return end
+		local base, effective = observe(get, key, false), observe(get, key, true)
+		local row = { route = 'unknown' }
+		if type(base) == 'string' then row.base = scalar(base) end
+		if type(effective) == 'string' then
+			row.effective = scalar(effective)
+			local target, button = effective:match('^CLICK ([%w_]+):([%w_]+)$')
+			if target then row.target, row.mouseButton = scalar(target), scalar(button) end
+			if effective == '' then row.route = 'unbound'
+			elseif target == 'CPEQButton' then row.route = 'direct'
+			elseif target == CROSSBAR_Y or target == CLUSTER_Y then row.route = 'crossbar'
+			elseif target and target:match('^ConsolePortLayerProxy%d+$') then
+				row.route = 'consoleport-proxy'
+				row.proxy = proxySummary(target)
+			else row.route = 'other' end
+		end
+		out[key] = row
+	end
+	capture('PAD4')
+	capture('ALT-PAD4')
+	if icon then capture(icon.bindingKey); capture(icon.appliedBindingKey) end
+	return out
+end
+
 local function buildSmart()
 	local s = {}
 	s.cpeq = cpeqSummary()
 	s.icon = smartIcon()
+	s.crossbar = crossbarSummary()
+	s.input = inputSummary(s.icon)
 	s.button = buttonSummary(rawget(_G, 'CPEQButton'))
 	s.clearButton = buttonSummary(rawget(_G, 'CPEQClearButton'))
 	s.binding = bindingSummary()
@@ -1208,4 +1345,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.13'
+M.Version = '0.1.14'
