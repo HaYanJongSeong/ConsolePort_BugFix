@@ -26,7 +26,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.14'
+M.Version = '0.1.15'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -556,8 +556,8 @@ local function regionSummary(region)
 	}
 end
 
--- LAB keeps the actual quest-ready region in a private registry. Match the
--- deployed signature, not merely any border or native spell proc overlay.
+-- Keep the legacy quest-ready border signature separate from both the
+-- LAB cached decision and the live shared overlay.
 local function readinessRegion(slot)
 	local get = observedMember(slot, 'GetRegions')
 	if type(get) ~= 'function' or not readable(get) then return nil end
@@ -583,8 +583,29 @@ local function readinessRegion(slot)
 	return observe(function() return inspect(get(slot)) end)
 end
 
+-- ConsolePort uses the same LibStub major (retail baseline minor 171).
+-- Check the optional method, not the minor: the patch does not bump it.
+local function labGlowSummary(lab, minor, slot)
+	local state, reason = observedCall(lab, 'GetSmartCrossbarGlowState', slot)
+	if state ~= 'ready' and state ~= 'blocked' and state ~= 'unknown' then return nil end
+	if type(reason) ~= 'string' then return nil end
+	return { state = state, reason = scalar(reason), minor = type(minor) == 'number' and scalar(minor) or nil }
+end
+
+local function sharedOverlaySummary(slot)
+	-- Deployed LibButtonGlow uses this frame for both proc and Crossbar glow.
+	local overlay = observedMember(slot, '__LBGoverlay')
+	if not overlay then return nil end
+	return {
+		shown = scalar(observedCall(overlay, 'IsShown')),
+		visible = scalar(observedCall(overlay, 'IsVisible')),
+		effectiveAlpha = scalar(observedCall(overlay, 'GetEffectiveAlpha')),
+	}
+end
+
 local function crossbarSummary()
 	local out = {}
+	local lab, minor = observedCall(rawget(_G, 'LibStub'), 'GetLibrary', 'LibActionButton-1.0', true)
 	for _, name in ipairs({ CROSSBAR_Y, CLUSTER_Y }) do
 		local slot = rawget(_G, name)
 		if readable(slot) and (type(slot) == 'table' or type(slot) == 'userdata') then
@@ -594,6 +615,8 @@ local function crossbarSummary()
 				visible = scalar(observedCall(slot, 'IsVisible')),
 				icon = icon and regionSummary(icon),
 				readinessGlow = readinessRegion(slot),
+				labGlow = labGlowSummary(lab, minor, slot),
+				sharedOverlayGlow = sharedOverlaySummary(slot),
 			}
 		end
 	end
@@ -1345,4 +1368,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.14'
+M.Version = '0.1.15'

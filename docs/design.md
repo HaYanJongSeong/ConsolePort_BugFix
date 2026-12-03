@@ -94,6 +94,21 @@ Retail 12.1.5.70961의 [생성 API 문서](https://github.com/Gethe/wow-ui-sourc
 
 `CPBugFixDB.diag.smart.icon`은 Smart의 공개 API가 반환한 스칼라만 복사한다. API가 없거나 실패하면 `false`다. `status`와 `dump`의 `recordedAt`은 `diag.smartAt`과 같으며, 명령 실행 시점에 다시 읽지 않는다. `version`은 샘플을 제공한 Smart 런타임 버전이다. `diag`는 게임 실행 중 메모리에서 갱신되고, 디스크의 SavedVariables는 WoW가 마지막으로 직렬화한 기록이다. 강제 저장하지 않는다.
 
+## Crossbar glow evidence (0.1.15)
+
+Look up the same `LibActionButton-1.0` registry entry as ConsolePort via
+`LibStub:GetLibrary(major, true)` (retail baseline minor 171). The prepared LAB
+patch adds `LAB:GetSmartCrossbarGlowState(button)` without changing the minor;
+feature-detect the method. Its two returns are the last evaluated state
+(`ready`, `blocked`, or `unknown`) and a reason string. `labGlow` records those
+returns and the reported minor. An absent API is not `unknown/not-evaluated`.
+
+`readinessGlow` keeps the legacy border observation below. `sharedOverlayGlow`
+reads `shown`, `visible`, and `effectiveAlpha` from the deployed LibButtonGlow
+`button.__LBGoverlay` when present. Stock procs and Crossbar readiness share that
+frame; neither its presence nor the cached LAB decision establishes what caused
+it to show or whether glow pixels were drawn.
+
 ## Crossbar render and input evidence (0.1.14)
 
 Miriam retail source inspected read-only: `ConsolePort_Bar/Controller/Manager/Manager.lua`

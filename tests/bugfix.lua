@@ -31,6 +31,7 @@ local function resetGlobals(opts)
 	_G.GetTime = nil
 	_G.CPBugFixDB = nil
 	_G.CPBugFix = nil
+	_G.LibStub = nil
 	_G.SlashCmdList = {}
 	_G.SLASH_CPBUGFIX1 = nil
 	for _, name in ipairs({ 'TestButton', 'TestCheck', 'FakeFrame', 'NoClick' }) do
@@ -181,7 +182,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.14', 'A: module loaded, version 0.1.14')
+	check(M ~= nil and M.Version == '0.1.15', 'A: module loaded, version 0.1.15')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -194,7 +195,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.14', 'A: diag.version is 0.1.14')
+	check(d.version == '0.1.15', 'A: diag.version is 0.1.15')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -620,7 +621,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.14', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.15', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -661,7 +662,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.14', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.15', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -940,7 +941,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.14', 'M: code version is 0.1.14')
+	check(M ~= nil and M.Version == '0.1.15', 'M: code version is 0.1.15')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1020,8 +1021,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.14',
-		'O1: file scope completed despite a rejected event (version 0.1.14)')
+	check(M ~= nil and M.Version == '0.1.15',
+		'O1: file scope completed despite a rejected event (version 0.1.15)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -1040,7 +1041,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.14',
+	check(M2 ~= nil and M2.Version == '0.1.15',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1206,7 +1207,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.14' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.15' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1265,6 +1266,22 @@ do
 		},
 		GetRegions = function(self) return self.icon, glow end,
 	}
+	_G[slotName].__LBGoverlay = {
+		IsShown = function() return true end,
+		IsVisible = function() return false end,
+		GetEffectiveAlpha = function() return 0 end,
+	}
+	local state, reason = 'ready', 'ready'
+	local lab = {}
+	local getter = function(self, button)
+		assert(self == lab and button == _G[slotName])
+		return state, reason
+	end
+	lab.GetSmartCrossbarGlowState = getter
+	_G.LibStub = { GetLibrary = function(self, major, silent)
+		assert(self == _G.LibStub and major == 'LibActionButton-1.0' and silent == true)
+		return lab, 171
+	end }
 	local proxyName = 'ConsolePortLayerProxy1'
 	_G[proxyName] = { GetAttribute = function(_, attr)
 		if attr == 'type' then return 'click' end
@@ -1289,10 +1306,32 @@ do
 		and icon.desaturated == false and icon.alpha == 0.7 and icon.effectiveAlpha == 0.35
 		and icon.shown and icon.visible, 'S: real icon fields are typed, independent and sanitized')
 	check(ready.shown == true and ready.visible == false, 'S: matching readiness region is observed')
+	local cached, overlay = slot.labGlow or {}, slot.sharedOverlayGlow or {}
+	check(cached.state == 'ready' and cached.reason == 'ready' and cached.minor == 171
+		and cached.visible == nil and overlay.shown == true and overlay.visible == false
+		and overlay.effectiveAlpha == 0, 'S: cached readiness does not imply overlay visibility')
+	lab.GetSmartCrossbarGlowState = nil
+	M.SnapshotSmart()
+	local unpatched = d.smart.crossbar[slotName]
+	check(unpatched.labGlow == nil and unpatched.readinessGlow and unpatched.sharedOverlayGlow,
+		'S: unpatched LAB retains both independent observations')
+	lab.GetSmartCrossbarGlowState = function() error('SECRET') end
+	M.SnapshotSmart()
+	check(d.smart.crossbar[slotName].labGlow == nil, 'S: failing LAB accessor is isolated')
+	lab.GetSmartCrossbarGlowState = getter
+	state, reason = 'unknown', 'SECRET'
+	M.SnapshotSmart()
+	check(d.smart.crossbar[slotName].labGlow == nil, 'S: unreadable LAB reason is not saved')
+	state, reason = 'unknown', 'not-evaluated'
+	M.SnapshotSmart()
+	cached = d.smart.crossbar[slotName].labGlow or {}
+	check(cached.state == 'unknown' and cached.reason == 'not-evaluated',
+		'S: explicit unknown differs from API unavailable')
 	check((input.PAD4 or {}).route == 'direct' and input.PAD4.base == 'BASE_PAD4'
 		and input.PAD4.effective == direct and (input['ALT-PAD4'] or {}).route == 'crossbar',
 		'S: effective direct and Crossbar commands are distinct')
 	route = 'CLICK '..proxyName..':LeftButton'
+	state, reason = 'blocked', 'out-of-range'
 	_G[slotName].icon.IsVisible = function() error('SECRET') end
 	T.fire('PLAYER_LOGOUT')
 	local db = _G.CPBugFixDB
@@ -1306,12 +1345,18 @@ do
 	local leak = false
 	for _, err in ipairs(db.errors) do if err.msg:find('SECRET', 1, true) then leak = true end end
 	check(not leak, 'S: new readers never serialize exception payloads')
+	local logoutSlot = db.diag.smart.crossbar[slotName]
+	local logoutGlow = logoutSlot.labGlow or {}
+	check(logoutGlow.state == 'blocked' and logoutGlow.reason == 'out-of-range',
+		'S: final LAB decision is sampled at logout')
 	_G[slotName], _G[proxyName] = nil, nil
 	local T2 = loadMod({ sv = db })
 	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
 	local saved = _G.CPBugFixDB
 	check(saved.previousDiag == d and (saved.previousDiag.smart.input or {}).PAD4 == pad4
 		and (((saved.previousDiag.smart.crossbar or {})[slotName] or {}).icon or {}).texture == 42
+		and saved.previousDiag.smart.crossbar[slotName].labGlow == logoutGlow
+		and saved.previousDiag.smart.crossbar[slotName].sharedOverlayGlow.visible == false
 		and not (saved.diag.smart.crossbar or {})[slotName],
 		'S: pre-serialization logout snapshot rotates with render and route fields intact')
 end

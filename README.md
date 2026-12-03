@@ -30,7 +30,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 `CPBugFixDB.diag` (현재 로드의 최신 스냅샷, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.14`).
+- `version` — 이 애드온 버전(현재 `0.1.15`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -191,7 +191,10 @@ scripts/deploy.sh
 
 - `diag.smart.crossbar`: Retail Y 슬롯(`ConsolePortGroupCrossbar_PAD4`, `CPB_PAD4`)별
   실제 LAB 아이콘 텍스처, RGB, 탈색, 알파, 표시 상태를 기록한다. `readinessGlow`는
-  배포된 LAB의 퀘스트 준비 테두리와 읽을 수 있는 시각 속성이 일치할 때만 기록한다.
+  기존 퀘스트 준비 테두리 서명과 일치할 때만 기록한다. `labGlow`는 지원하는 LAB에서
+  마지막 판정(`state`, `reason`)과 라이브러리 부 버전(`minor`)을 기록한다. 실제 표시 여부는
+  이 판정으로 추정하지 않는다. `sharedOverlayGlow`에는 관측 가능한 공유 오버레이의
+  표시 상태와 유효 알파를 따로 기록한다. 어떤 효과가 오버레이를 켰는지는 알 수 없다.
 - `diag.smart.input`: PAD4, ALT-PAD4 및 읽을 수 있는 Smart 적용/설정 키의 기본·유효
   바인딩을 분리한다. 유효 명령이 직접 CPEQ 클릭, Crossbar 슬롯 클릭,
   `ConsolePortLayerProxyN` 클릭인지 구분한다. 프록시는 읽을 수 있는 실제 속성만
