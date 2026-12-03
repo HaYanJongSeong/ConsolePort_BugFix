@@ -26,7 +26,7 @@
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.15'
+M.Version = '0.1.16'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -610,12 +610,16 @@ local function crossbarSummary()
 		local slot = rawget(_G, name)
 		if readable(slot) and (type(slot) == 'table' or type(slot) == 'userdata') then
 			local icon = observedMember(slot, 'icon')
+			local labGlow = labGlowSummary(lab, minor, slot)
+			local background = labGlow and labGlow.state == 'blocked'
+				and observedMember(slot, 'SlotBackground')
 			out[name] = {
 				shown = scalar(observedCall(slot, 'IsShown')),
 				visible = scalar(observedCall(slot, 'IsVisible')),
 				icon = icon and regionSummary(icon),
+				slotBackground = background and regionSummary(background) or nil,
 				readinessGlow = readinessRegion(slot),
-				labGlow = labGlowSummary(lab, minor, slot),
+				labGlow = labGlow,
 				sharedOverlayGlow = sharedOverlaySummary(slot),
 			}
 		end
@@ -686,6 +690,47 @@ local function buildSmart()
 	return s
 end
 
+local function hasPayloadValue(v)
+	v = scalar(v)
+	return (type(v) == 'string' and v ~= '') or (type(v) == 'number' and v > 0)
+end
+
+local function copySample(row)
+	if type(row) ~= 'table' then return nil end
+	local out = {}
+	for key, value in pairs(row) do out[key] = scalar(value) end
+	return out
+end
+
+local function retainSmartEvidence(d, s)
+	local at, beat = d.smartAt, d.beats
+	local icon = s.icon
+	if type(icon) == 'table' and (hasPayloadValue(icon.appliedCandidate)
+		or hasPayloadValue(icon.appliedItem) or hasPayloadValue(icon.appliedSpell)
+		or hasPayloadValue(icon.appliedAction)
+		or (icon.candidateActive == true and hasPayloadValue(icon.candidate))) then
+		local row = { at = at, beat = beat }
+		for _, key in ipairs({ 'candidate', 'candidateActive', 'appliedCandidate',
+			'appliedItem', 'appliedSpell', 'appliedAction', 'bindingKey', 'appliedBindingKey' }) do
+			row[key] = scalar(icon[key])
+		end
+		d.lastSmartPayload = row
+	end
+	-- One actual sample per known slot, independent of the retained payload.
+	-- LAB supplies a cached decision, not a tint marker or rendered pixels.
+	for name, slot in pairs(s.crossbar) do
+		if slot.labGlow and slot.labGlow.state == 'blocked' then
+			d.lastBlockedSlots = d.lastBlockedSlots or {}
+			d.lastBlockedSlots[name] = {
+				at = at, beat = beat, shown = slot.shown, visible = slot.visible,
+				labGlow = copySample(slot.labGlow), icon = copySample(slot.icon),
+				slotBackground = copySample(slot.slotBackground),
+				sharedOverlayGlow = copySample(slot.sharedOverlayGlow),
+			}
+		end
+	end
+end
+
 -- Always rewritten in memory. The heartbeat changes diag.at/diag.beats on
 -- every 2 s tick, so value comparison would save nothing. The client owns
 -- SavedVariables serialization.
@@ -698,6 +743,7 @@ local function snapshotSmart()
 	end
 	d.smart = s
 	d.smartAt = now()
+	retainSmartEvidence(d, s)
 end
 
 local function snapshot()
@@ -1368,4 +1414,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.15'
+M.Version = '0.1.16'

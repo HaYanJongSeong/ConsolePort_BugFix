@@ -30,7 +30,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 `CPBugFixDB.diag` (현재 로드의 최신 스냅샷, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.15`).
+- `version` — 이 애드온 버전(현재 `0.1.16`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -195,6 +195,12 @@ scripts/deploy.sh
   마지막 판정(`state`, `reason`)과 라이브러리 부 버전(`minor`)을 기록한다. 실제 표시 여부는
   이 판정으로 추정하지 않는다. `sharedOverlayGlow`에는 관측 가능한 공유 오버레이의
   표시 상태와 유효 알파를 따로 기록한다. 어떤 효과가 오버레이를 켰는지는 알 수 없다.
+- `diag.lastSmartPayload`: 적용된 페이로드 값이나 활성 후보가 있는 마지막 Smart 표본 한 개.
+- `diag.lastBlockedSlots`: 슬롯별 마지막 `blocked` 표본 한 개. 사유와 당시의 아이콘·배경
+  RGB 및 표시 상태를 남긴다. LAB의 비공개 틴트 값이나 렌더링된 픽셀은 기록하지 않는다.
+  두 기록의 `at`/`beat`는 각각의 표본 시점이다. 빈 로그아웃 표본으로 지우지 않고, 다음 로드 때
+  `previousDiag`로 옮긴 뒤 새 세션의 기록을 시작한다. 2초 주기와 기존 수명주기 이벤트 사이에
+  나타났다 사라진 상태는 놓칠 수 있다. 지연 후 과거 표본을 재구성하지 않는다.
 - `diag.smart.input`: PAD4, ALT-PAD4 및 읽을 수 있는 Smart 적용/설정 키의 기본·유효
   바인딩을 분리한다. 유효 명령이 직접 CPEQ 클릭, Crossbar 슬롯 클릭,
   `ConsolePortLayerProxyN` 클릭인지 구분한다. 프록시는 읽을 수 있는 실제 속성만

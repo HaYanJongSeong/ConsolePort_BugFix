@@ -94,6 +94,22 @@ Retail 12.1.5.70961의 [생성 API 문서](https://github.com/Gethe/wow-ui-sourc
 
 `CPBugFixDB.diag.smart.icon`은 Smart의 공개 API가 반환한 스칼라만 복사한다. API가 없거나 실패하면 `false`다. `status`와 `dump`의 `recordedAt`은 `diag.smartAt`과 같으며, 명령 실행 시점에 다시 읽지 않는다. `version`은 샘플을 제공한 Smart 런타임 버전이다. `diag`는 게임 실행 중 메모리에서 갱신되고, 디스크의 SavedVariables는 WoW가 마지막으로 직렬화한 기록이다. 강제 저장하지 않는다.
 
+## Retained Smart and blocked evidence (0.1.16)
+
+`diag.lastSmartPayload` keeps one non-empty Smart payload sample per session.
+A merely indexed inactive candidate is not a payload. `diag.lastBlockedSlots`
+keeps one blocked sample per known Y slot, with cached LAB state and reason,
+slot visibility, icon and background properties, and the sampled shared overlay.
+Each row has its own `at` and `beat`; rows need not come from the same sample.
+The deployed getter does not expose a tint marker. RGB values are texture vertex
+colors, not rendered pixels.
+
+An empty logout snapshot still replaces `diag.smart` but does not erase retained
+rows. The first load rotates those rows with `previousDiag` and starts fresh.
+The 2-second poll and existing lifecycle snapshots can miss state changes between
+samples. After a frame delay, one current sample serves the advanced beat count;
+there is no backfill of past visual states.
+
 ## Crossbar glow evidence (0.1.15)
 
 Look up the same `LibActionButton-1.0` registry entry as ConsolePort via

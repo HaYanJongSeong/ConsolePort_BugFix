@@ -182,7 +182,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.15', 'A: module loaded, version 0.1.15')
+	check(M ~= nil and M.Version == '0.1.16', 'A: module loaded, version 0.1.16')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -195,7 +195,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.15', 'A: diag.version is 0.1.15')
+	check(d.version == '0.1.16', 'A: diag.version is 0.1.16')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -621,7 +621,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.15', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.16', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -662,7 +662,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.15', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.16', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -941,7 +941,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.15', 'M: code version is 0.1.15')
+	check(M ~= nil and M.Version == '0.1.16', 'M: code version is 0.1.16')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1021,8 +1021,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.15',
-		'O1: file scope completed despite a rejected event (version 0.1.15)')
+	check(M ~= nil and M.Version == '0.1.16',
+		'O1: file scope completed despite a rejected event (version 0.1.16)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -1041,7 +1041,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.15',
+	check(M2 ~= nil and M2.Version == '0.1.16',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1207,7 +1207,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.15' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.16' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1359,6 +1359,53 @@ do
 		and saved.previousDiag.smart.crossbar[slotName].sharedOverlayGlow.visible == false
 		and not (saved.diag.smart.crossbar or {})[slotName],
 		'S: pre-serialization logout snapshot rotates with render and route fields intact')
+end
+
+-- T: A later empty sample must not erase evidence from this session.
+do
+	local T, M = loadMod({})
+	local slotName = 'ConsolePortGroupCrossbar_PAD4'
+	local function region(r, g, b, visible)
+		return {
+			GetVertexColor = function() return r, g, b end,
+			IsVisible = function() return visible end,
+		}
+	end
+	_G[slotName] = { icon = region(1, 1, 1, false), SlotBackground = region(0.8, 0.25, 0.25, true) }
+	local state, reason = 'blocked', 'out-of-range'
+	local smart = { candidateActive = true, candidate = 'item:42', appliedItem = 'item:42' }
+	_G.CPEQ = { GetIconSnapshot = function() return smart end }
+	_G.LibStub = { GetLibrary = function()
+		return { GetSmartCrossbarGlowState = function() return state, reason end }, 171
+	end }
+	T.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local d = M.GetDiag()
+	local first = (d.lastBlockedSlots or {})[slotName] or {}
+	local bg = first.slotBackground or {}
+	check(bg.r == 0.8 and bg.g == 0.25 and bg.b == 0.25 and bg.visible == true,
+		'T: captures actual background RGB and visibility when blocked')
+	_G[slotName].icon = region(1, 1, 1, true)
+	reason = 'unusable'
+	T.update(2)
+	local payload = d.lastSmartPayload or {}
+	local blocked = (d.lastBlockedSlots or {})[slotName] or {}
+	check(payload.appliedItem == 'item:42' and payload.beat == 1 and blocked.beat == 1
+		and (blocked.labGlow or {}).reason == 'unusable' and (blocked.icon or {}).r == 1
+		and (blocked.icon or {}).visible == true,
+		'T: latest active payload and actual blocked icon sample replace earlier evidence')
+	smart = { candidateActive = false, candidate = 'item:43', appliedItem = '', appliedAction = 0 }
+	state, reason = 'unknown', 'no-smart-payload'
+	T.fire('PLAYER_LOGOUT')
+	check(d.smart.crossbar[slotName].labGlow.reason == 'no-smart-payload'
+		and d.lastSmartPayload == payload and (d.lastBlockedSlots or {})[slotName] == blocked,
+		'T: empty logout refreshes current state without overwriting retained evidence')
+	local T2 = loadMod({ sv = _G.CPBugFixDB })
+	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local saved = _G.CPBugFixDB
+	check(saved.previousDiag.lastSmartPayload == payload
+		and (saved.previousDiag.lastBlockedSlots or {})[slotName] == blocked
+		and saved.diag.lastSmartPayload == nil and saved.diag.lastBlockedSlots == nil,
+		'T: reload rotates evidence to previous session and starts empty')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))
