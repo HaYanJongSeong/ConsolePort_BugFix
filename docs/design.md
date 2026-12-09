@@ -70,6 +70,7 @@ Retail 12.1.5.70961의 [생성 API 문서](https://github.com/Gethe/wow-ui-sourc
 게임에서 확인하지 않았다. 두 스냅샷은 같은 클라이언트 관리 SavedVariables에 저장된다.
 | 2초 하트비트 | `beats` +1, 스냅샷·`smart`·`savedAt` 무조건 재기록 |
 | 0.25초 OnUpdate | hover 4키 중 변경된 키만 기록 |
+| `BugFixRecord` 끔 | 위 기록 전부 정지(`diag` 고정, 오류 미기록). 켜면 회전 없이 재개 |
 
 ## 안전성
 
@@ -124,6 +125,41 @@ reads `shown`, `visible`, and `effectiveAlpha` from the deployed LibButtonGlow
 `button.__LBGoverlay` when present. Stock procs and Crossbar readiness share that
 frame; neither its presence nor the cached LAB decision establishes what caused
 it to show or whether glow pixels were drawn.
+
+## Record gate setting (0.1.17)
+
+One ConsolePort native setting: `BugFixRecord`, `Data.Bool(true)`, registered
+with `ConsolePort:AddVariables` under panel head `BugFix`
+(`define('BugFix', INTERFACE_LABEL, 2)`), following the FishAssist pilot:
+`CPAPI.LinkEnv` first (Define/Data/db), `ConsolePort:GetData()` fallback,
+`db('Settings/BugFixRecord')` reads/writes backed by `ConsolePortSettings`,
+and a `RegisterSafeCallback('Settings/BugFixRecord', ...)` handler receiving
+`(owner, value)`. Registration is guarded: without CP/AddVariables the
+in-memory default `true` preserves the pre-0.1.17 always-record behaviour
+(CP is a RequiredDeps, per the toc, but the guard stays). There is no legacy
+own-SV setting to seed — the setting did not exist before 0.1.17.
+
+The gate sits at the recording entry points, not in the readers: `record()`
+returns the existing `diag` untouched, `snapshotHover()`/`snapshotSmart()`
+return before creating anything, and the heartbeat tick consumes its
+accumulator but skips `ensureSession()`/`beats`/`record()` while off, so no
+sample is written, no read runs, and no new `errors` entry can appear. Slash
+`status`/`dump` keep reading the last snapshot. `/cpbugfix record on|off`
+applies through the same path as the panel callback and then writes the
+registry value, so the panel reflects the slash change; the toggle is
+debug-logged as one chat line (`CPBugFix: record=<bool> source=<source>`),
+with the callback echo of a slash write deduped by the equal-value no-op.
+
+Rotation is unchanged for loads that start with recording on. A load that
+starts with recording off does not rotate: the adopted `diag` stays as-is
+(no `previousDiag` move, no new session), and turning the setting back on
+resumes in place — the next load with recording on rotates as before. No new
+rotation was invented for the toggle itself.
+
+Rejected for this release: a `Button` datapoint that would run `clear` from
+the panel (clear stays slash-only), and adding `record` to the offline-queue
+or read-only RPC whitelists (it is a setting write, reachable by direct
+slash and the CP panel only).
 
 ## Crossbar render and input evidence (0.1.14)
 

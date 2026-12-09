@@ -32,6 +32,11 @@ local function resetGlobals(opts)
 	_G.CPBugFixDB = nil
 	_G.CPBugFix = nil
 	_G.LibStub = nil
+	-- 0.1.17: CP globals are absent unless opts.cp installs the mock.
+	_G.ConsolePort = nil
+	_G.CPAPI = nil
+	_G.ConsolePortSettings = nil
+	_G.INTERFACE_LABEL = nil
 	_G.SlashCmdList = {}
 	_G.SLASH_CPBUGFIX1 = nil
 	for _, name in ipairs({ 'TestButton', 'TestCheck', 'FakeFrame', 'NoClick' }) do
@@ -138,6 +143,72 @@ local function loadMod(opts)
 		frames[#frames + 1] = f
 		return f
 	end
+	-- 0.1.17: mock ConsolePort native-settings registry (FishAssist pilot
+	-- idiom): AddVariables captures the payload, the db callable reads
+	-- saved-or-default and writes dispatch RegisterSafeCallback handlers
+	-- with (owner, value). opts.cpSaved seeds the registry store;
+	-- opts.cpStoreShared carries it across a simulated reload.
+	local cpMock = nil
+	if opts.cp then
+		cpMock = { store = opts.cpStoreShared or {}, defaults = {},
+			callbacks = {}, writes = {}, vars = nil }
+		if opts.cpSaved then
+			for k, v in pairs(opts.cpSaved) do cpMock.store[k] = v end
+		end
+		local DataMock = {
+			Bool = function(v)
+				return { ctor = 'Bool', val = v, Get = function(self) return self.val end }
+			end,
+		}
+		local cpHead, cpMain, cpSort = '', '', 0
+		local function DefineMock(v1, v2, startIndex)
+			if type(v1) == 'string' then
+				cpHead, cpMain, cpSort = v1, v2, startIndex or 0
+				return nil
+			end
+			cpSort = cpSort + 1
+			v1.sort, v1.head, v1.main = cpSort, cpHead, cpMain
+			return v1
+		end
+		local cpdb = setmetatable({ Data = DataMock }, { __call = function(self, path, val)
+			if type(path) ~= 'string' then return nil end
+			local key = path:match('^Settings/(.+)$')
+			if not key then return nil end
+			if val ~= nil then
+				cpMock.store[key] = val
+				cpMock.writes[#cpMock.writes + 1] = { key = key, value = val }
+				for _, cb in ipairs(cpMock.callbacks['Settings/' .. key] or {}) do
+					pcall(cb.fn, cb.owner, val)
+				end
+				return val
+			end
+			if cpMock.store[key] ~= nil then return cpMock.store[key] end
+			return cpMock.defaults[key]
+		end })
+		function cpdb:RegisterSafeCallback(event, fn, owner)
+			cpMock.callbacks[event] = cpMock.callbacks[event] or {}
+			cpMock.callbacks[event][#cpMock.callbacks[event] + 1] = { fn = fn, owner = owner }
+		end
+		_G.ConsolePort = {
+			AddVariables = function(self, vars)
+				cpMock.vars = vars
+				for k, entry in pairs(vars) do cpMock.defaults[k] = entry[1]:Get() end
+			end,
+			GetData = function(self) return cpdb end,
+		}
+		_G.ConsolePortSettings = cpMock.store
+		_G.INTERFACE_LABEL = 'Interface'
+		if not opts.cpNoAPI then
+			_G.CPAPI = {
+				LinkEnv = function(name, env)
+					env = env or {}
+					env.db = cpdb
+					return DefineMock, DataMock, env, cpdb, name, nil
+				end,
+			}
+		end
+		cpMock.db = cpdb
+	end
 	local chunk = assert(loadfile('ConsolePort_BugFix.lua'))
 	-- SavedVariables load-sequence simulation: the client runs this file's
 	-- scope FIRST (no saved data exists yet), loads the SavedVariables file
@@ -147,6 +218,10 @@ local function loadMod(opts)
 	if opts.sv then _G.CPBugFixDB = opts.sv end
 	local M = _G.CPBugFix
 	local T = { frames = frames, scripts = scripts, M = M, prints = prints }
+	if cpMock then
+		T.cp = cpMock
+		T.cpWrite = function(key, val) return cpMock.db('Settings/' .. key, val) end
+	end
 	function T.out() return table.concat(prints, '\n') end
 	function T.clearPrints() for i = #prints, 1, -1 do prints[i] = nil end end
 	function T.fire(event, arg1)
@@ -182,7 +257,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.16', 'A: module loaded, version 0.1.16')
+	check(M ~= nil and M.Version == '0.1.17', 'A: module loaded, version 0.1.17')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -195,7 +270,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.16', 'A: diag.version is 0.1.16')
+	check(d.version == '0.1.17', 'A: diag.version is 0.1.17')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -621,7 +696,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.16', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.17', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -662,7 +737,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.16', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.17', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -941,7 +1016,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.16', 'M: code version is 0.1.16')
+	check(M ~= nil and M.Version == '0.1.17', 'M: code version is 0.1.17')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1021,8 +1096,8 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.16',
-		'O1: file scope completed despite a rejected event (version 0.1.16)')
+	check(M ~= nil and M.Version == '0.1.17',
+		'O1: file scope completed despite a rejected event (version 0.1.17)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
 		'O1: the event IsEventValid rejects is not registered')
@@ -1041,7 +1116,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.16',
+	check(M2 ~= nil and M2.Version == '0.1.17',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1207,7 +1282,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.16' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.17' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1406,6 +1481,190 @@ do
 		and (saved.previousDiag.lastBlockedSlots or {})[slotName] == blocked
 		and saved.diag.lastSmartPayload == nil and saved.diag.lastBlockedSlots == nil,
 		'T: reload rotates evidence to previous session and starts empty')
+end
+
+--------------------------------------------------------------------------------
+-- U: 0.1.17 -- ConsolePort native setting BugFixRecord gates the sampler ------
+-- Payload shape (Cursor idiom), record=false freezes diag (heartbeat, hover
+-- poll, forced records; no new errors), record=true resumes without a new
+-- rotation, slash record writes through the same registry path, the panel
+-- callback path applies live, and the no-CP fallback keeps recording.
+--------------------------------------------------------------------------------
+do
+	-- U-a: registration payload + default-true recording.
+	local T, M = loadMod({ cp = true })
+	check(T.cp ~= nil and T.cp.vars ~= nil, 'U-a: AddVariables payload captured')
+	local nvars = 0
+	for _ in pairs(T.cp.vars or {}) do nvars = nvars + 1 end
+	check(nvars == 1, 'U-a: exactly one registered var')
+	local e = T.cp.vars and T.cp.vars.BugFixRecord or nil
+	check(e ~= nil and e[1] ~= nil and e[1].ctor == 'Bool' and e[1].val == true,
+		'U-a: BugFixRecord is Data.Bool(true)')
+	check(e ~= nil and type(e.name) == 'string' and e.name ~= ''
+		and type(e.desc) == 'string' and e.desc ~= '',
+		'U-a: BugFixRecord carries name and desc')
+	check(e ~= nil and e.head == 'BugFix' and e.main == 'Interface'
+		and type(e.sort) == 'number',
+		'U-a: BugFixRecord is stamped head=BugFix main=Interface with a sort')
+	local d = _G.CPBugFixDB.diag
+	check(d.at == 100 and d.beats == 0, 'U-a: default record=true snapshots at load')
+	T.update(2)
+	check(d.beats == 1, 'U-a: default record=true heartbeat advances beats')
+
+	-- U-b: record=false saved in the registry at load -> adopted diag stays
+	-- as-is (no rotation), sampler frozen, status still reads the last
+	-- snapshot; record=true resumes in place; the next load rotates as today.
+	local seed = {
+		diag = { at = 1, session = '999-abcdef', beats = 7, marker = 'saved' },
+		errors = { { at = 1, msg = 'old error' } },
+	}
+	local T2 = loadMod({ cp = true, cpSaved = { BugFixRecord = false }, sv = seed })
+	T2.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local g = _G.CPBugFixDB
+	check(g.diag == seed.diag and g.diag.at == 1 and g.diag.beats == 7
+		and g.diag.session == '999-abcdef' and g.diag.marker == 'saved',
+		'U-b: record=false at load keeps the saved diag as-is (no rotation)')
+	check(g.previousDiag == nil,
+		'U-b: record=false at load does not rotate into previousDiag')
+	stub.now = 200
+	T2.update(2)
+	T2.update(2)
+	check(g.diag.at == 1 and g.diag.beats == 7 and g.diag.hover == nil,
+		'U-b: heartbeat ticks do not update diag while record=false')
+	check(#g.errors == 1, 'U-b: no errors are recorded while record=false')
+	T2.clearPrints()
+	T2.cmd('status')
+	check(T2.out():find('session=999%-abcdef', 1) ~= nil,
+		'U-b: status still reads the last saved snapshot while off')
+	T2.cpWrite('BugFixRecord', true)
+	stub.now = 300
+	T2.update(2)
+	check(g.diag.at == 300 and g.diag.beats == 8
+		and g.diag.session == '999-abcdef' and g.previousDiag == nil,
+		'U-b: record=true resumes in place (no invented rotation)')
+	check(#g.errors == 1, 'U-b: resuming adds no errors')
+	local resumed = g.diag
+	local T2b = loadMod({ cp = true, cpStoreShared = T2.cp.store, sv = g })
+	T2b.fire('ADDON_LOADED', 'ConsolePort_BugFix')
+	local g2 = _G.CPBugFixDB
+	check(g2.previousDiag == resumed and g2.diag ~= resumed
+		and g2.diag.session ~= '999-abcdef' and g2.diag.beats == 0
+		and g2.diag.at == 100,
+		'U-b: the next load with record=true rotates current/previous as today')
+
+	-- U-c: mid-session slash toggle writes through the registry; the sampler
+	-- freezes (heartbeat, hover poll, forced records) and resumes without a
+	-- burst or a new session.
+	local T3, M3 = loadMod({ cp = true })
+	local d3 = _G.CPBugFixDB.diag
+	local session3 = d3.session
+	T3.clearPrints()
+	T3.cmd('record off')
+	check(T3.out():find('record=false', 1, true) ~= nil,
+		'U-c: slash record off is logged')
+	local w3 = T3.cp.writes[#T3.cp.writes]
+	check(T3.cp.store.BugFixRecord == false and w3 ~= nil
+		and w3.key == 'BugFixRecord' and w3.value == false,
+		'U-c: slash record off writes through the registry (spy)')
+	stub.now = 200
+	T3.update(2)
+	T3.update(0.25)
+	check(d3.at == 100 and d3.beats == 0,
+		'U-c: heartbeat and hover poll do not update diag while off')
+	stub.now = 250
+	T3.fire('PLAYER_LOGIN')
+	check(d3.at == 100, 'U-c: forced records are gated while off')
+	stub.bindingThrow = true
+	T3.update(2)
+	check(#_G.CPBugFixDB.errors == 0,
+		'U-c: failing reads record no errors while off')
+	stub.bindingThrow = false
+	local nwrites = #T3.cp.writes
+	T3.clearPrints()
+	T3.cmd('record bogus')
+	check(T3.cp.store.BugFixRecord == false and #T3.cp.writes == nwrites,
+		'U-c: an invalid record argument leaves the registry unchanged')
+	check(T3.out():find('record on|off', 1, true) ~= nil,
+		'U-c: an invalid record argument prints the expected form')
+	T3.clearPrints()
+	T3.cmd('record')
+	check(T3.out():find('record=false', 1, true) ~= nil
+		and #T3.cp.writes == nwrites,
+		'U-c: bare record reports the current state without writing')
+	T3.clearPrints()
+	T3.cmd('record on')
+	check(T3.out():find('record=true', 1, true) ~= nil
+		and T3.cp.store.BugFixRecord == true,
+		'U-c: slash record on writes through and is logged')
+	stub.now = 300
+	T3.update(2)
+	check(d3.at == 300 and d3.beats == 1 and d3.session == session3,
+		'U-c: resuming continues the same session with one heartbeat step')
+
+	-- U-d: hover poll freezes and resumes (change-only writes preserved).
+	local function fr(name, kind)
+		local f = { name = name, kind = kind }
+		function f:GetName() return self.name end
+		function f:GetObjectType() return self.kind end
+		function f:GetParent() return nil end
+		return f
+	end
+	local hoverA, hoverB = fr('HoverA', 'Button'), fr('HoverB', 'Button')
+	local hover = { focus = hoverA, tooltipText = 'tip' }
+	local T4 = loadMod({ cp = true, hover = hover })
+	local d4 = _G.CPBugFixDB.diag
+	check(d4.hover.frame == 'HoverA', 'U-d: forced load records the hover frame')
+	T4.cmd('record off')
+	hover.focus = hoverB
+	T4.update(0.25)
+	check(d4.hover.frame == 'HoverA',
+		'U-d: the hover poll writes nothing while record=false')
+	T4.cmd('record on')
+	T4.update(0.25)
+	check(d4.hover.frame == 'HoverB',
+		'U-d: the hover poll resumes writing when record=true')
+
+	-- U-e: panel callback path (registry write -> handler) applies live.
+	local T5 = loadMod({ cp = true })
+	local d5 = _G.CPBugFixDB.diag
+	T5.clearPrints()
+	T5.cpWrite('BugFixRecord', false)
+	check(T5.out():find('record=false', 1, true) ~= nil,
+		'U-e: a panel toggle is debug-logged')
+	stub.now = 200
+	T5.update(2)
+	check(d5.at == 100 and d5.beats == 0,
+		'U-e: record=false via callback freezes the sampler')
+	T5.cpWrite('BugFixRecord', true)
+	stub.now = 300
+	T5.update(2)
+	check(d5.at == 300 and d5.beats == 1,
+		'U-e: record=true via callback resumes the sampler')
+
+	-- U-f: no-CP fallback records exactly as before; slash toggles the
+	-- in-memory gate only.
+	local T6 = loadMod({})
+	check(_G.ConsolePort == nil, 'U-f: no ConsolePort global in no-CP env')
+	local d6 = _G.CPBugFixDB.diag
+	check(d6.at == 100, 'U-f: no-CP load snapshots as before')
+	T6.update(2)
+	check(d6.beats == 1, 'U-f: no-CP heartbeat records as before')
+	T6.cmd('record off')
+	stub.now = 200
+	T6.update(2)
+	check(d6.at == 100 and d6.beats == 1,
+		'U-f: slash record off gates without CP')
+	T6.cmd('record on')
+	T6.update(2)
+	check(d6.beats == 2, 'U-f: slash record on resumes without CP')
+
+	-- U-g: CP present but CPAPI.LinkEnv absent -> GetData fallback registers.
+	local T7 = loadMod({ cp = true, cpNoAPI = true })
+	check(T7.cp.vars ~= nil and T7.cp.vars.BugFixRecord ~= nil
+		and T7.cp.vars.BugFixRecord.head == 'BugFix',
+		'U-g: registration works via the GetData fallback without CPAPI')
+	check(_G.CPBugFixDB.diag.at == 100,
+		'U-g: fallback path records with the default')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

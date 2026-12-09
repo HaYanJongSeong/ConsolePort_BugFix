@@ -3,8 +3,8 @@
 -- RECORDING ONLY. This file never changes game behaviour: it does not touch a
 -- binding, macro, CVar, ConsolePort setting, unit, or frame other than the one
 -- event frame it creates for itself. Every client read is pcall guarded and
--- secret values are dropped. Disable the addon in the addon list to stop
--- recording.
+-- secret values are dropped. Disable the addon in the addon list, or turn
+-- the ConsolePort setting BugFixRecord off, to stop recording.
 --
 -- SavedVariables: CPBugFixDB (account-wide)
 --   CPBugFixDB.previousDiag = previous load's snapshot (one slot)
@@ -20,13 +20,22 @@
 --                          the addon's own ADDON_LOADED (never cleared here)
 --   CPBugFixDB.rpcResult / rpcResults = { id, ok, at, lines, reason } result(s)
 --   CPBugFixDB.rpcDone   = true once a request batch has been processed
+--   ConsolePort setting 'BugFixRecord' (Bool, default true, CP panel group
+--   'BugFix'; stored by ConsolePort, not here): when false the sampler
+--   (heartbeat, hover poll and forced records) stops updating diag and the
+--   last snapshot stays as-is. '/cpbugfix record on|off' writes through the
+--   same registry path.
 --
 -- File location:
 --   WTF/Account/<accountID>/SavedVariables/ConsolePort_BugFix.lua
 
+-- WoW passes (addonName, env) to every addon file; the ConsolePort
+-- integration below hands them to CPAPI.LinkEnv (FishAssist pilot idiom).
+local ADDON_NAME_ARG, ADDON_ENV_ARG = ...
+
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.16'
+M.Version = '0.1.17'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -76,6 +85,19 @@ _G.CPBugFixDB = db
 -- Nothing writes into `db` before this is true, so the nil-key merge below is
 -- the first thing that ever touches a SavedVariables key.
 local adopted = false
+
+-- 0.1.17: the one user setting, ConsolePort native 'BugFixRecord' (Bool,
+-- default true, panel group 'BugFix'). `settings.record` is the in-memory
+-- cache the sampler gates on; when ConsolePort is present its registry is
+-- the source of truth (synced by initCPIntegration below), and this default
+-- preserves the pre-0.1.17 always-record behaviour when CP is absent.
+-- applyRecordSetting / writeRecordSetting are assigned by the ConsolePort
+-- integration block further down (after `say` exists); dispatch() reaches
+-- them through these forward declarations.
+local settings = { record = true }
+local function recordEnabled() return settings.record == true end
+local applyRecordSetting
+local writeRecordSetting
 
 -- Merge the client-loaded SavedVariables into OUR table, then put our table
 -- back as the global so the client saves the table this addon writes to.
@@ -345,6 +367,8 @@ local function writeChanged(h, key, value)
 end
 
 local function snapshotHover(force)
+	-- 0.1.17 gate: with recording off the poll must not even create diag.
+	if not recordEnabled() then return end
 	local d = ensureDiag()
 	local h = d.hover
 	if type(h) ~= 'table' then
@@ -702,6 +726,140 @@ local function copySample(row)
 	return out
 end
 
+-- Observation only: manually select a live hostile hard target. This does not
+-- test soft-only, cursor, or confirm input; no cast/macro is executed here.
+local function questItemProbe(s, id)
+	local icon = s.icon
+	local subject = 'item:' .. id
+	if not icon or (icon.appliedItem ~= subject and icon.appliedItem ~= id)
+		or icon.appliedBindingKey ~= 'PAD4' or icon.buttonVisible ~= true then return end
+	local button = rawget(_G, 'CPEQButton')
+	local function attr(key) return observedCall(button, 'GetAttribute', key) end
+	if attr('useAction') ~= false or attr('mode') ~= 'item' or attr('hasSecondary') ~= false then return end
+	local step, macroRoute = attr('step')
+	if step == 1 and attr('macroItem1') == table.concat({
+		'/use [@target,harm,exists,nodead] ' .. subject,
+		'/use [@softenemy,exists,harm,nodead] ' .. subject,
+		'/use [@softinteract,exists] ' .. subject,
+		'/use ' .. subject,
+	}, '\n') then
+		macroRoute = 'soft-hard-target-first'
+	elseif step == 2 and attr('macroItem2') == '/stopspelltarget\n/use [@target] ' .. subject then
+		macroRoute = 'explicit-hard-target'
+	else return end
+	local unit = 'target'
+	if observe(UnitExists, unit) ~= true or observe(UnitCanAttack, 'player', unit) ~= true
+		or observe(UnitIsDeadOrGhost, unit) ~= false then return end
+	local guid = observe(UnitGUID, unit)
+	local npc = type(guid) == 'string' and tonumber(guid:match('^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-[0-9a-fA-F]+$'))
+	if not npc then return end
+	local hp, maxHp = scalar(observe(UnitHealth, unit)), scalar(observe(UnitHealthMax, unit))
+	local range = observe(observedMember(C_Item, 'IsItemInRange'), id, unit)
+	local row = {
+		itemID = id, unit = unit, route = 'hard-target-only', macroRoute = macroRoute, npcID = npc,
+		health = hp, maxHealth = maxHp, y = {},
+	}
+	if type(range) == 'boolean' then row.inItemRange = range end
+	if type(hp) == 'number' and type(maxHp) == 'number' and hp > 0 and hp <= maxHp then
+		row.healthPct = hp / maxHp * 100
+	end
+	if id == 36847 then
+		if npc ~= 26283 and range ~= false then
+			row.case = 'wrong'
+		elseif npc == 26283 and row.healthPct and row.healthPct < 35 then
+			if range == true then row.case = 'good'
+			elseif range == false then row.case = 'outOfRange' end
+		end
+		if not row.case then return end
+		row.expectedCheckRangeTrue = row.case == 'good'
+		row.expectedCheckRangeFalse = row.case ~= 'wrong'
+	end
+	for _, name in ipairs({ CROSSBAR_Y, CLUSTER_Y }) do
+		local slot = s.crossbar[name]
+		row.y[name] = slot and {
+			visible = slot.visible,
+			sharedOverlay = copySample(slot.sharedOverlayGlow),
+			overlayStatus = slot.visible == true and (slot.sharedOverlayGlow and 'observed' or 'no-readable-overlay')
+				or 'not-visible',
+			lab = copySample(slot.labGlow),
+		} or { overlayStatus = 'widget-unavailable' }
+	end
+
+	local function query(fn, ...)
+		if not readable(fn) or type(fn) ~= 'function' then return nil, 'unavailable' end
+		local ok, result = pcall(fn, ...)
+		if not ok then return nil, 'error' end
+		if not readable(result) or type(result) ~= 'boolean' then return nil, 'not-readable-boolean' end
+		return result, 'ok'
+	end
+	local getSlots = observedMember(C_Container, 'GetContainerNumSlots')
+	local getBagID = observedMember(C_Container, 'GetContainerItemID')
+	local getLocationID = observedMember(C_Item, 'GetItemID')
+	local canUse = observedMember(C_QuestItemUse, 'CanUseQuestItemOnObject')
+	row.status = 'no-verified-bag-location'
+	local reagentBag = observedMember(observedMember(Enum, 'BagIndex'), 'ReagentBag')
+	for bag = 0, reagentBag == 5 and 5 or 4 do
+		local slots = observe(getSlots, bag)
+		if type(slots) == 'number' and slots >= 1 and slots <= 200 then
+			for slot = 1, slots do
+				if observe(getBagID, bag, slot) == id then
+					local loc = observedCall(ItemLocation, 'CreateFromBagAndSlot', bag, slot)
+					if loc and observe(getLocationID, loc) == id then
+						row.bag, row.slot, row.status = bag, slot, 'verified'
+						row.checkRangeTrue, row.checkRangeTrueStatus = query(canUse, loc, unit, true)
+						row.checkRangeFalse, row.checkRangeFalseStatus = query(canUse, loc, unit, false)
+						return row
+					end
+				end
+			end
+		end
+	end
+	return row
+end
+
+local function retainFrostGem(d, s)
+	local row = questItemProbe(s, 36847)
+	if not row then return end
+	row.at, row.beat = d.smartAt, d.beats
+	local samples = d.frostGemQuestItemUse or {}
+	local previous = samples[row.case]
+	-- Keep at most one row per case. A subsequent failed API read cannot
+	-- erase an actual result, e.g. while leaving the area before logout.
+	if not previous or previous.checkRangeTrueStatus ~= 'ok' or row.checkRangeTrueStatus == 'ok' then
+		samples[row.case] = row
+	end
+	d.frostGemQuestItemUse = samples
+end
+
+local function retainSilkWyrm(d, s)
+	local row = questItemProbe(s, 250919)
+	if not row then return end
+	row.at, row.beat = d.smartAt, d.beats
+	row.questID, row.spellID = 91388, 1251647
+	-- Descriptive 10-point buckets, not a rule about a valid target or HP.
+	row.healthBinLowPct = row.healthPct and math.min(90, math.floor(row.healthPct / 10) * 10)
+	local rows = d.silkWyrmQuestItemUse or {}
+	d.silkWyrmQuestItemUse = rows
+	local failed
+	for i, old in ipairs(rows) do
+		if old.checkRangeTrueStatus ~= 'ok' then failed = failed or i end
+		if old.npcID == row.npcID and old.healthBinLowPct == row.healthBinLowPct
+			and old.inItemRange == row.inItemRange then
+			if row.checkRangeTrueStatus ~= 'ok' and old.checkRangeTrueStatus == 'ok' then return end
+			if old.checkRangeTrueStatus ~= 'ok' or (old.checkRangeTrue == row.checkRangeTrue
+				and old.checkRangeFalse == row.checkRangeFalse) then
+				table.remove(rows, i)
+				break
+			end
+		end
+	end
+	if #rows >= 24 then
+		if not failed and row.checkRangeTrueStatus ~= 'ok' then return end
+		table.remove(rows, failed or 1)
+	end
+	rows[#rows + 1] = row
+end
+
 local function retainSmartEvidence(d, s)
 	local at, beat = d.smartAt, d.beats
 	local icon = s.icon
@@ -735,6 +893,7 @@ end
 -- every 2 s tick, so value comparison would save nothing. The client owns
 -- SavedVariables serialization.
 local function snapshotSmart()
+	if not recordEnabled() then return end
 	local d = ensureDiag()
 	local ok, s = pcall(buildSmart)
 	if not ok then
@@ -744,6 +903,8 @@ local function snapshotSmart()
 	d.smart = s
 	d.smartAt = now()
 	retainSmartEvidence(d, s)
+	if not pcall(retainFrostGem, d, s) then recordError('frost gem: probe failed') end
+	if not pcall(retainSilkWyrm, d, s) then recordError('silk wyrm: probe failed') end
 end
 
 local function snapshot()
@@ -758,6 +919,10 @@ local function snapshot()
 end
 
 local function record(forceHover)
+	-- 0.1.17 gate: the single recording entry point. When off, no snapshot,
+	-- smart or hover sample is taken and no read can record an error; the
+	-- existing diag is returned untouched (slash status keeps reading it).
+	if not recordEnabled() then return db.diag end
 	local d = snapshot()
 	snapshotSmart()
 	snapshotHover(forceHover == true)
@@ -776,6 +941,14 @@ local bootstrapped = false
 
 local function initOnce()
 	if bootstrapped or not adopted then return end
+	-- 0.1.17: recording off at load keeps the adopted snapshot as-is -- no
+	-- rotation, no new session, no sample. The bootstrap still counts as
+	-- done so the (gated) poll, queue and RPC paths stay alive; turning the
+	-- setting back on resumes in place and the next load rotates as before.
+	if not recordEnabled() then
+		bootstrapped = true
+		return
+	end
 	-- Rotate once after adoption, then build the live snapshot from scratch.
 	local previous = db.diag
 	db.previousDiag = type(previous) == 'table' and next(previous) and previous or nil
@@ -845,7 +1018,7 @@ local function smartIconLines(lines, d, prefix)
 	return lines
 end
 
-local USAGE = 'CPBugFix: /cpbugfix state | key | macro | cpeq | click | rpc | status | dump | clear'
+local USAGE = 'CPBugFix: /cpbugfix state | key | macro | cpeq | click | rpc | status | dump | clear | record | fixb (manual only)'
 
 local function statusLines()
 	local d = db.diag
@@ -1086,6 +1259,29 @@ local function rpcLines()
 	return out
 end
 
+-- 0.1.17: '/cpbugfix record on|off' toggles the BugFixRecord setting through
+-- the same apply + registry write path as the ConsolePort panel callback.
+-- A bare 'record' only reports the current state. This is a setting write,
+-- so it stays off the read-only RPC whitelist (and the offline queue list).
+local function recordLines(arg)
+	local a = (tostring(arg or ''):match('^%s*(%S*)') or ''):lower()
+	if a == '' then
+		return { ('CPBugFix: record=%s'):format(tostring(settings.record)) }, true, nil
+	end
+	if a ~= 'on' and a ~= 'off' then
+		return { 'CPBugFix: record on|off required' }, false,
+			'invalid record argument: ' .. a
+	end
+	local v = a == 'on'
+	if applyRecordSetting then
+		applyRecordSetting(v, 'slash')
+	else
+		settings.record = v
+	end
+	if writeRecordSetting then writeRecordSetting(v) end
+	return { ('CPBugFix: record=%s source=slash'):format(tostring(v)) }, true, nil
+end
+
 local function dispatch(msg)
 	local s = tostring(msg or '')
 	local cmd = s:match('^%s*(%S*)') or ''
@@ -1107,6 +1303,9 @@ local function dispatch(msg)
 		return { ok = true, lines = cpeqLines() }
 	elseif cmd == 'rpc' then
 		return { ok = true, lines = rpcLines() }
+	elseif cmd == 'record' then
+		local lines, ok, reason = recordLines(arg)
+		return { ok = ok, lines = lines, reason = reason }
 	elseif cmd == 'click' then
 		local lines, ok, reason = clickLines(arg)
 		return { ok = ok, lines = lines, reason = reason }
@@ -1127,7 +1326,17 @@ local function parseRequest(raw)
 end
 
 local function slash(msg)
-	local r = dispatch(tostring(msg or ''))
+	local text = tostring(msg or '')
+	-- Manual slash only; queue and RPC go through dispatch instead.
+	if text:lower():match('^%s*screenshot%s*$') then
+		if type(Screenshot) == 'function' then
+			Screenshot()
+		else
+			say('CPBugFix: Screenshot() is unavailable')
+		end
+		return
+	end
+	local r = dispatch(text)
 	emit(r.lines)
 end
 
@@ -1250,6 +1459,165 @@ M.RpcLines = rpcLines
 M.CollectLines = collectLines
 
 --------------------------------------------------------------------------------
+-- ConsolePort native settings (0.1.17) ----------------------------------------
+-- One Bool datapoint, 'BugFixRecord' (default true), in panel group 'BugFix'.
+-- Idioms follow the ConsolePort_FishAssist pilot and the installed CP
+-- sources: CPAPI.LinkEnv (ConsolePort/Utils/Utils.lua) resolves Define/Data
+-- and the db callable accessor db('Settings/BugFixRecord') backed by the
+-- ConsolePortSettings SavedVariables (ConsolePort/Model/Data/Data.lua);
+-- ConsolePort:AddVariables + Data.Bool (ConsolePort/API.lua,
+-- ConsolePort_Cursor/Database.lua); db:RegisterSafeCallback handlers
+-- receiving (owner, value). Guarded: without ConsolePort/AddVariables the
+-- addon keeps its own default (record=true -- the pre-0.1.17 behaviour).
+-- CP is a RequiredDeps (toc) but the guard stays. There is no legacy own-SV
+-- setting to seed: this setting did not exist before 0.1.17 and its default
+-- is the old behaviour. No Button datapoint for `clear`: clearing stays a
+-- slash-only action.
+--------------------------------------------------------------------------------
+
+local cpDB, cpData, cpDefine
+local cpReady, cpRegistered, cpCallbacksRegistered = false, false, false
+
+-- Resolve the CP db object + datapoint constructors (LinkEnv idiom first,
+-- GetData fallback for CP builds without CPAPI.LinkEnv) -- pilot cpInit().
+local function cpInit()
+	if cpReady then return true end
+	local cp = rawget(_G, 'ConsolePort')
+	if type(cp) ~= 'table' or type(cp.AddVariables) ~= 'function' then
+		return false
+	end
+	local cpdb, Data, Define
+	local cpapi = rawget(_G, 'CPAPI')
+	if type(cpapi) == 'table' and type(cpapi.LinkEnv) == 'function' then
+		local name = ADDON_NAME_ARG
+		if type(name) ~= 'string' or name == '' then name = 'ConsolePort_BugFix' end
+		local env = ADDON_ENV_ARG
+		if type(env) ~= 'table' then env = {} end
+		local ok, def, dat, _env, d = pcall(cpapi.LinkEnv, name, env)
+		if ok and type(dat) == 'table' then
+			Define, Data, cpdb = def, dat, d
+		end
+	end
+	if type(cpdb) ~= 'table' and type(cp.GetData) == 'function' then
+		local ok, d = pcall(function() return cp:GetData() end)
+		if ok then cpdb = d end
+	end
+	if type(cpdb) ~= 'table' then return false end
+	if type(Data) ~= 'table' and type(cpdb.Data) == 'table' then Data = cpdb.Data end
+	if type(Data) ~= 'table' then return false end
+	cpDB, cpData, cpDefine = cpdb, Data, Define
+	cpReady = true
+	return true
+end
+
+-- Local Define fallback mirroring CPAPI.Define semantics (head/main/sort
+-- stamping) for CP builds where LinkEnv is unavailable -- pilot idiom.
+local cpHead, cpMain, cpSort = '', '', 0
+local function cpLocalDefine(v1, v2, startIndex)
+	if type(v1) == 'string' then
+		cpHead, cpMain, cpSort = v1, v2, startIndex or 0
+		return nil
+	end
+	cpSort = cpSort + 1
+	v1.sort = cpSort
+	v1.head = cpHead
+	v1.main = cpMain
+	return v1
+end
+
+local function registerCPVariables()
+	if cpRegistered or not cpReady then return false end
+	local cp = rawget(_G, 'ConsolePort')
+	local Data = cpData
+	if not cp or not Data then return false end
+	local define = cpDefine or cpLocalDefine
+	local mainLabel = rawget(_G, 'INTERFACE_LABEL')
+	if type(mainLabel) ~= 'string' then mainLabel = 'Interface' end
+	define('BugFix', mainLabel, 2)
+	local vars = {
+		BugFixRecord = define({ Data.Bool(true);
+			name = 'Record Diagnostics';
+			desc = 'Record diagnostic snapshots (heartbeat, hover samples and forced records). When off, the sampler stops, the last saved snapshot stays as-is, and /cpbugfix status keeps reading it.';
+		});
+	}
+	local ok, r = pcall(cp.AddVariables, cp, vars)
+	if ok then
+		cpRegistered = true
+		return true
+	end
+	recordError('cp-register: ' .. tostring(r))
+	return false
+end
+
+-- Single apply path for a setting change (slash, CP callback): updates the
+-- cache the sampler gates on and debug-logs the toggle. Equal values are a
+-- no-op, which also dedupes the callback echo of a slash write-through.
+-- The slash source stays silent here because the slash handler's own
+-- returned line is the log entry for that path.
+applyRecordSetting = function(value, source)
+	if type(value) ~= 'boolean' then return false end
+	if settings.record == value then return true end
+	settings.record = value
+	if source ~= 'slash' then
+		say('CPBugFix: record=' .. tostring(value) .. ' source=' .. tostring(source))
+	end
+	return true
+end
+
+writeRecordSetting = function(value)
+	if not cpReady or not cpDB then return false end
+	local ok, r = pcall(cpDB, 'Settings/BugFixRecord', value)
+	if not ok then
+		recordError('cp-write: ' .. tostring(r))
+		return false
+	end
+	return true
+end
+
+local function registerCPCallbacks()
+	if cpCallbacksRegistered or not cpReady then return false end
+	local cpdb = cpDB
+	local reg = nil
+	if type(cpdb.RegisterSafeCallback) == 'function' then
+		reg = 'RegisterSafeCallback'
+	elseif type(cpdb.RegisterCallback) == 'function' then
+		reg = 'RegisterCallback'
+	end
+	if not reg then return false end
+	local function handler(owner, value)
+		local v = value
+		if not readable(v) and cpDB then
+			local ok, rv = pcall(cpDB, 'Settings/BugFixRecord')
+			if ok then v = rv end
+		end
+		applyRecordSetting(v, 'cp-callback')
+	end
+	local ok, r = pcall(cpdb[reg], cpdb, 'Settings/BugFixRecord', handler, M)
+	if not ok then
+		recordError('cp-callback: ' .. tostring(r))
+		return false
+	end
+	cpCallbacksRegistered = true
+	return true
+end
+
+-- Register vars + callbacks, then sync the cache FROM the registry
+-- (ConsolePort is the source of truth when present). There is no seeding
+-- pass: no own-SV setting existed before 0.1.17. Runs on our own
+-- ADDON_LOADED (before initOnce reads the gate) and again at PLAYER_LOGIN,
+-- mirroring the pilot.
+local function initCPIntegration(_reason)
+	if not cpInit() then return false end
+	registerCPVariables()
+	registerCPCallbacks()
+	local ok, val = pcall(cpDB, 'Settings/BugFixRecord')
+	if ok and readable(val) and type(val) == 'boolean' then
+		settings.record = val
+	end
+	return true
+end
+
+--------------------------------------------------------------------------------
 -- Event frame (the only frame this addon creates)                             --
 --------------------------------------------------------------------------------
 
@@ -1263,6 +1631,8 @@ local function handleEvent(_, event, arg1)
 			-- values into OUR table and point the global back at it BEFORE any
 			-- record / queue / rpc work runs on top of them.
 			adoptSaved()
+			-- 0.1.17: sync the BugFixRecord gate before initOnce() reads it.
+			initCPIntegration('addon-loaded')
 			if bootstrapped then
 				-- Not the first pass: the bootstrap already ran, but our own
 				-- ADDON_LOADED still forces a snapshot (design: forced record).
@@ -1287,6 +1657,7 @@ local function handleEvent(_, event, arg1)
 	if not bootstrapped then return end
 	if event == 'PLAYER_LOGIN' or event == 'PLAYER_LOGOUT' then
 		-- Update memory only; the client owns SavedVariables serialization.
+		if event == 'PLAYER_LOGIN' then initCPIntegration('player-login') end
 		record(true)
 		return
 	end
@@ -1376,10 +1747,14 @@ local function ensureFrame()
 				if okf and type(v) == 'number' and v >= 1 then steps = v end
 			end
 			heartbeat = heartbeat - steps * HEARTBEAT_SECONDS
-			local d = ensureSession()
-			d.beats = (d.beats or 0) + steps
-			local ok, err = pcall(record, false)
-			if not ok then recordError('heartbeat: ' .. tostring(err)) end
+			-- 0.1.17 gate: the accumulator is consumed either way (no burst
+			-- beats on re-enable), but beats/diag only move while recording.
+			if recordEnabled() then
+				local d = ensureSession()
+				d.beats = (d.beats or 0) + steps
+				local ok, err = pcall(record, false)
+				if not ok then recordError('heartbeat: ' .. tostring(err)) end
+			end
 		end
 		if elapsed < HOVER_POLL_SECONDS then return end
 		elapsed = 0
@@ -1390,9 +1765,61 @@ local function ensureFrame()
 end
 
 -- Slash command. Registering a chat command writes no saved data by itself.
+local function fixb()
+	local combat = clickCombatState()
+	if combat ~= false then
+		return combat and 'not allowed in combat' or 'combat state unavailable'
+	end
+
+	local target = 'CPEQ_Clear'
+	local okIndex, index = safeCall(rawget(_G, 'GetMacroIndexByName'), target)
+	if not okIndex then return 'macro lookup unavailable' end
+	if type(index) ~= 'number' or not readable(index) or index < 1 or index % 1 ~= 0 then
+		return target .. ' not found'
+	end
+	local getInfo = rawget(_G, 'GetMacroInfo')
+	if type(getInfo) ~= 'function' then return 'GetMacroInfo unavailable' end
+	local okInfo, name, icon, body = pcall(getInfo, index)
+	if not okInfo or not readable(name) or name ~= target then return target .. ' not found by exact name' end
+	if type(body) ~= 'string' or not readable(body) or not body:find('%S')
+		or body:find('%z') or body:gsub('\r\n', ''):find('\r', 1, true) then
+		return 'invalid ' .. target .. ' body'
+	end
+
+	local present = {}
+	for line in (body .. '\n'):gmatch('([^\n]*)\n') do
+		present[line:match('^%s*(.-)%s*$'):lower()] = true
+	end
+	local prefix = {}
+	for _, line in ipairs({ '/stopspelltarget', '/stopcasting' }) do
+		if not present[line] then prefix[#prefix + 1] = line end
+	end
+	local newline = body:match('\r?\n') or '\n'
+	local updated = #prefix > 0 and (table.concat(prefix, newline) .. newline .. body) or body
+	if #updated > 255 then return target .. ' would exceed 255 bytes' end
+	if #prefix == 0 then return target .. ' already has both stop lines' end
+
+	-- Same body-only signature as Blizzard_MacroUI. No create/binding fallback.
+	local okEdit = safeCall(rawget(_G, 'EditMacro'), index, nil, nil, updated)
+	if not okEdit then return 'EditMacro unavailable or blocked; check ' .. target end
+	local okAfter, afterName, afterIcon, afterBody = pcall(getInfo, index)
+	if not okAfter or not readable(afterName) or not readable(afterIcon) or not readable(icon)
+		or not readable(afterBody) or afterName ~= name or afterIcon ~= icon or afterBody ~= updated then
+		return 'EditMacro readback mismatch; inspect ' .. target .. ' before retrying'
+	end
+	return target .. ' updated and verified'
+end
+
 if type(rawget(_G, 'SlashCmdList')) == 'table' then
 	_G.SLASH_CPBUGFIX1 = '/cpbugfix'
-	_G.SlashCmdList['CPBUGFIX'] = function(msg) slash(msg) end
+	_G.SlashCmdList['CPBUGFIX'] = function(msg)
+		local text = tostring(msg or ''):lower()
+		if text:match('^%s*fixb%s*$') then
+			say('CPBugFix fixb: ' .. fixb())
+		else
+			slash(msg)
+		end
+	end
 end
 
 -- KEPT AT FILE SCOPE, deliberately NOT inside the ADDON_LOADED handler: the
@@ -1414,4 +1841,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.16'
+M.Version = '0.1.17'

@@ -1,8 +1,10 @@
 # ConsolePort_BugFix
 
 ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 동작을 바꾸지 않고, 현재
-스냅샷을 `CPBugFixDB.diag`에 기록한다. 필요 없으면 애드온 목록에서 이 애드온을 끄면
-기록이 멈춘다. `## RequiredDeps: ConsolePort` 로 ConsolePort 뒤에 로드된다.
+스냅샷을 `CPBugFixDB.diag`에 기록한다. 필요 없으면 애드온 목록에서 이 애드온을 끄거나,
+ConsolePort 설정의 `BugFixRecord`(기본 켜짐)를 끄면 기록이 멈춘다(설정 끔 상태에서는 마지막
+스냅샷이 그대로 남고 `status`는 그 값을 계속 읽는다). `## RequiredDeps: ConsolePort` 로
+ConsolePort 뒤에 로드된다.
 
 > WoW가 관리하는 계정 공통 SavedVariables 파일은
 > `WTF/Account/<계정ID>/SavedVariables/ConsolePort_BugFix.lua`이며,
@@ -30,7 +32,7 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 `CPBugFixDB.diag` (현재 로드의 최신 스냅샷, 히스토리 배열 없음):
 
-- `version` — 이 애드온 버전(현재 `0.1.16`).
+- `version` — 이 애드온 버전(현재 `0.1.17`).
 - `savedAt` / `at` — 마지막 기록 시각(`time()`, 없으면 `GetTime()`).
 - `session` — 로드별 세션 식별자(`"<time>-<6자리>"`).
 - `beats` — 2초 하트비트 카운터.
@@ -69,6 +71,9 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 - 2초마다: `beats` +1 후 **무조건** 전체 스냅샷과 `smart`, `savedAt` 을 다시 쓴다
   (하트비트 때문에 어차피 값이 바뀌므로 비교하지 않는다).
 - hover 는 별도 0.25초 폴링에서 **값이 바뀐 키만** 기록한다.
+- `BugFixRecord` 가 꺼져 있으면 위 기록 시점 전체(강제 기록 포함)가 멈춘다: `diag`는
+  마지막 값 그대로이고 오류도 새로 기록되지 않는다. 다시 켜면 회전 없이 같은 세션에서
+  이어서 기록한다(다음 로드 때만 오늘날처럼 `previousDiag`로 회전한다).
 
 ## 명령
 
@@ -85,11 +90,27 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 /cpbugfix status          버전·기록 시각·세션·beats·오류 수·PAD4/유닛/hover 요약
 /cpbugfix dump            현재 스냅샷 요약(10줄 이내, beats/session 포함)
 /cpbugfix clear           diag 와 errors 초기화(사용자 요청 시)
+/cpbugfix record on|off   BugFixRecord 켜기/끄기(콘솔포트 설정에도 그대로 반영).
+                           인자 없음은 현재 상태만 출력
 ```
 
-`state`/`key`/`macro`/`cpeq`/`rpc`/`status`/`dump` 는 읽기 전용이다. `click` 만 유일한
-조작 명령이며 위 조건에서만 실행된다. 모든 클라이언트 읽기는 pcall·시크릿 가드를
-거친다. `SetBinding`/`SetCVar`/ConsolePort 설정은 어떤 명령에서도 호출하지 않는다.
+## ConsolePort 설정
+
+- `BugFixRecord` — Bool, 기본값 `true`. ConsolePort 설정 패널의 `BugFix` 그룹에
+  `Record Diagnostics` 로 등록된다. 값이 바뀌면 즉시 적용되고 채팅에 한 줄로 남는다.
+- 꺼져 있으면 하트비트·hover 폴링·강제 기록이 모두 멈춰 `diag`가 마지막 스냅샷으로
+  고정된다. 애드온 로드 시점에 꺼져 있어도 저장된 `diag`를 회전시키지 않고 그대로 둔다.
+- `/cpbugfix record on|off` 는 같은 경로(적용 후 ConsolePort 레지스트리 쓰기)로 동작하므로
+  패널 표시도 함께 바뀐다. 설정 쓰기이므로 RPC 화이트리스트에는 넣지 않았다.
+  `clear`용 Button 설정은 제공하지 않는다(clear는 슬래시 전용으로 유지).
+- ConsolePort가 없으면 기본값 `true`(이전처럼 항상 기록)를 쓴다. 슬래시 토글은 그 세션의
+  메모리 게이트만 바꾼다.
+
+`state`/`key`/`macro`/`cpeq`/`rpc`/`status`/`dump` 는 읽기 전용이다. `click` 은 위 조건에서만
+실행되는 유일한 프레임 조작 명령이고, `record` 는 자기 설정(`BugFixRecord`)만 바꾸는
+설정 명령이다. 모든 클라이언트 읽기는 pcall·시크릿 가드를 거친다. `SetBinding`/`SetCVar`는
+어떤 명령에서도 호출하지 않으며, ConsolePort 설정은 `record`가 자기 키 하나를 쓰는 경우만
+호출한다.
 
 ## 오프라인 명령 큐
 
@@ -176,7 +197,7 @@ luajit -b ConsolePort_BugFix.lua /dev/null
 luajit tests/bugfix.lua
 ```
 
-현재 기준: `passed=257 failed=0`.
+현재 기준: `passed=312 failed=0`.
 
 배포:
 

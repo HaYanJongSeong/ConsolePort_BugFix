@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.17 - 2026-12-09
+
+- ConsolePort 네이티브 설정 `BugFixRecord`(Bool, 기본 `true`, 패널 그룹 `BugFix`)를 추가했다. 꺼져 있으면 하트비트·hover 폴링·강제 기록이 멈추고 마지막 `diag`가 그대로 남으며(`status`는 계속 읽는다) 오류도 새로 기록되지 않는다. 다시 켜면 회전 없이 같은 세션에서 이어서 기록한다.
+- 로드 시점에 꺼져 있으면 저장된 `diag`를 `previousDiag`로 회전시키지 않고 그대로 둔다. 켜져 있는 로드의 회전 규칙은 종전과 같다.
+- `/cpbugfix record on|off` 를 추가했다. 패널 콜백과 같은 적용 경로를 거쳐 ConsolePort 레지스트리에 쓰고, 변경은 채팅에 한 줄로 남긴다. 인자 없는 `record`는 현재 상태만 출력한다. 설정 쓰기이므로 RPC 화이트리스트에는 넣지 않았고, `clear`용 Button 설정도 추가하지 않았다(clear는 슬래시 전용 유지).
+- ConsolePort가 없으면 기본값 `true`(이전의 항상 기록) 동작을 유지한다. 등록은 `CPAPI.LinkEnv` 우선, `GetData` 폴백으로 방어한다.
+- 테스트: 목 ConsolePort 레지스트리로 페이로드 형태, 끄기/켜기 게이트, 슬래시 write-through, 패널 콜백, no-CP 폴백, 회전 유지까지 검증 — `passed=312 failed=0`.
+
 ## 0.1.16 - 2026-12-03
 
 - 세션별 마지막 비어 있지 않은 Smart 페이로드와 슬롯별 마지막 `blocked` 관측을 보존한다.
