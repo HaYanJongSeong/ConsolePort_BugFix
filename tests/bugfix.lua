@@ -257,7 +257,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.17', 'A: module loaded, version 0.1.17')
+	check(M ~= nil and M.Version == '0.1.18', 'A: module loaded, version 0.1.17')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -270,7 +270,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.17', 'A: diag.version is 0.1.17')
+	check(d.version == '0.1.18', 'A: diag.version is 0.1.17')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -696,7 +696,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.17', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.18', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -737,7 +737,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.17', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.18', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -1016,7 +1016,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.17', 'M: code version is 0.1.17')
+	check(M ~= nil and M.Version == '0.1.18', 'M: code version is 0.1.17')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1096,7 +1096,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.17',
+	check(M ~= nil and M.Version == '0.1.18',
 		'O1: file scope completed despite a rejected event (version 0.1.17)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
@@ -1116,7 +1116,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.17',
+	check(M2 ~= nil and M2.Version == '0.1.18',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1282,7 +1282,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.17' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.18' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1500,12 +1500,12 @@ do
 	local e = T.cp.vars and T.cp.vars.BugFixRecord or nil
 	check(e ~= nil and e[1] ~= nil and e[1].ctor == 'Bool' and e[1].val == true,
 		'U-a: BugFixRecord is Data.Bool(true)')
-	check(e ~= nil and type(e.name) == 'string' and e.name ~= ''
+	check(e ~= nil and e.name == '진단 기록'
 		and type(e.desc) == 'string' and e.desc ~= '',
-		'U-a: BugFixRecord carries name and desc')
-	check(e ~= nil and e.head == 'BugFix' and e.main == 'Interface'
+		'U-a: BugFixRecord carries Korean name 진단 기록 and desc')
+	check(e ~= nil and e.head == '버그픽스' and e.main == 'Interface'
 		and type(e.sort) == 'number',
-		'U-a: BugFixRecord is stamped head=BugFix main=Interface with a sort')
+		'U-a: BugFixRecord is stamped head=버그픽스 main=Interface with a sort')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100 and d.beats == 0, 'U-a: default record=true snapshots at load')
 	T.update(2)
@@ -1661,7 +1661,7 @@ do
 	-- U-g: CP present but CPAPI.LinkEnv absent -> GetData fallback registers.
 	local T7 = loadMod({ cp = true, cpNoAPI = true })
 	check(T7.cp.vars ~= nil and T7.cp.vars.BugFixRecord ~= nil
-		and T7.cp.vars.BugFixRecord.head == 'BugFix',
+		and T7.cp.vars.BugFixRecord.head == '버그픽스',
 		'U-g: registration works via the GetData fallback without CPAPI')
 	check(_G.CPBugFixDB.diag.at == 100,
 		'U-g: fallback path records with the default')

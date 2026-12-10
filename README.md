@@ -2,7 +2,7 @@
 
 ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 동작을 바꾸지 않고, 현재
 스냅샷을 `CPBugFixDB.diag`에 기록한다. 필요 없으면 애드온 목록에서 이 애드온을 끄거나,
-ConsolePort 설정의 `BugFixRecord`(기본 켜짐)를 끄면 기록이 멈춘다(설정 끔 상태에서는 마지막
+ConsolePort 설정의 `진단 기록`(`BugFixRecord`, 기본 켜짐)를 끄면 기록이 멈춘다(설정 끔 상태에서는 마지막
 스냅샷이 그대로 남고 `status`는 그 값을 계속 읽는다). `## RequiredDeps: ConsolePort` 로
 ConsolePort 뒤에 로드된다.
 

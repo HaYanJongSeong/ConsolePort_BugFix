@@ -35,7 +35,7 @@ local ADDON_NAME_ARG, ADDON_ENV_ARG = ...
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.17'
+M.Version = '0.1.18'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -1533,11 +1533,11 @@ local function registerCPVariables()
 	local define = cpDefine or cpLocalDefine
 	local mainLabel = rawget(_G, 'INTERFACE_LABEL')
 	if type(mainLabel) ~= 'string' then mainLabel = 'Interface' end
-	define('BugFix', mainLabel, 2)
+	define('버그픽스', mainLabel, 2) -- 0.13.2: Korean head (panel keeps Smart + BugFix only)
 	local vars = {
 		BugFixRecord = define({ Data.Bool(true);
-			name = 'Record Diagnostics';
-			desc = 'Record diagnostic snapshots (heartbeat, hover samples and forced records). When off, the sampler stops, the last saved snapshot stays as-is, and /cpbugfix status keeps reading it.';
+			name = '진단 기록';
+			desc = '진단 스냅샷 기록(heartbeat·호버 샘플·강제 기록) 켜기/끄기. 끄면 샘플러가 멈추고 마지막 스냅샷은 그대로 유지되며 /cpbugfix status로 계속 읽을 수 있습니다.';
 		});
 	}
 	local ok, r = pcall(cp.AddVariables, cp, vars)
@@ -1841,4 +1841,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.17'
+M.Version = '0.1.18'
