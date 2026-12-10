@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.19 - 2026-12-10
+
+- `/cpbugfix fixb`의 `CPEQ_Clear`(계정 매크로, PAD2) 정규화를 확장했다: 누락된 `/stopspelltarget`·`/stopcasting`·`/cleartarget`는 그 순서대로 앞에 넣고, `/dismount [mounted]`가 없으면 마지막 줄에 추가한다. 이미 있는 dismount 줄은 중복·이동하지 않고 다른 줄의 내용과 순서는 유지한다. 전투 가드와 readback 검증은 그대로이며, 완성된 본문은 다시 실행해도 변하지 않는다(멱등). 슬래시 이름은 `fixb` 그대로다.
+
 ## 0.1.18 - 2026-12-10
 
 - CP 패널 표시 한글화: `BugFixRecord`의 이름 '진단 기록', 그룹 헤드 '버그픽스'(desc도 한글). 동작·기본값·키는 변경 없음.

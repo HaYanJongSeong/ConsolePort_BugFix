@@ -257,7 +257,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.18', 'A: module loaded, version 0.1.17')
+	check(M ~= nil and M.Version == '0.1.19', 'A: module loaded, version 0.1.17')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -270,7 +270,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.18', 'A: diag.version is 0.1.17')
+	check(d.version == '0.1.19', 'A: diag.version is 0.1.17')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -696,7 +696,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.18', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.19', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -737,7 +737,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.18', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.19', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -1016,7 +1016,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.18', 'M: code version is 0.1.17')
+	check(M ~= nil and M.Version == '0.1.19', 'M: code version is 0.1.17')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1096,7 +1096,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.18',
+	check(M ~= nil and M.Version == '0.1.19',
 		'O1: file scope completed despite a rejected event (version 0.1.17)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
@@ -1116,7 +1116,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.18',
+	check(M2 ~= nil and M2.Version == '0.1.19',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1282,7 +1282,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.18' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.19' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1665,6 +1665,89 @@ do
 		'U-g: registration works via the GetData fallback without CPAPI')
 	check(_G.CPBugFixDB.diag.at == 100,
 		'U-g: fallback path records with the default')
+end
+
+--------------------------------------------------------------------------------
+-- V: 0.1.19 -- '/cpbugfix fixb' normalizes CPEQ_Clear (PAD2 -> account macro):
+-- missing stop/clear lines are prepended in order, a missing
+-- '/dismount [mounted]' is appended as the last line, an existing dismount
+-- line is never duplicated or moved, other lines keep content/order, the
+-- combat guard and readback check are unchanged, and a complete body is
+-- left byte-for-byte alone (idempotent).
+--------------------------------------------------------------------------------
+do
+	local function fixbLoad(body, opts)
+		opts = opts or {}
+		local T = loadMod({ macros = { CPEQ_Clear = 1 }, inCombat = opts.inCombat })
+		local state = { body = body, edits = 0, editArgs = nil }
+		_G.GetMacroInfo = function(idx)
+			if idx ~= 1 then return nil end
+			return 'CPEQ_Clear', 'INV_Misc_QuestionMark', state.body
+		end
+		_G.EditMacro = function(idx, name, icon, newBody)
+			state.edits = state.edits + 1
+			state.editArgs = { idx, name, icon, newBody }
+			state.body = newBody
+			return idx
+		end
+		return T, state
+	end
+	local function countLine(bodyText, line)
+		local n = 0
+		for l in (bodyText .. '\n'):gmatch('([^\n]*)\n') do
+			if l:match('^%s*(.-)%s*$'):lower() == line then n = n + 1 end
+		end
+		return n
+	end
+
+	-- V-a: '/cleartarget' only -> all four lines in order; rerun identical.
+	local Ta, sa = fixbLoad('/cleartarget')
+	Ta.cmd('fixb')
+	local repairedA = '/stopspelltarget\n/stopcasting\n/cleartarget\n/dismount [mounted]'
+	check(sa.body == repairedA,
+		'V-a: cleartarget-only body gains the stop lines before and dismount after')
+	check(sa.edits == 1 and sa.editArgs[1] == 1 and sa.editArgs[2] == nil
+		and sa.editArgs[3] == nil and sa.editArgs[4] == repairedA,
+		'V-a: exactly one body-only EditMacro call')
+	check(Ta.out():find('CPEQ_Clear updated and verified', 1, true) ~= nil,
+		'V-a: readback-verified update is reported')
+	Ta.cmd('fixb')
+	check(sa.body == repairedA and sa.edits == 1,
+		'V-a: second run is byte-identical and edits nothing more')
+
+	-- V-b: current live Miriam shape (stops + cleartarget, dismount missing).
+	local Tb, sb = fixbLoad('/stopspelltarget\n/stopcasting\n/cleartarget')
+	Tb.cmd('fixb')
+	check(sb.body == repairedA and sb.edits == 1,
+		'V-b: dismount appended as last line to the stop/clear body')
+
+	-- V-c: already complete -> unchanged byte-for-byte, no edit, twice.
+	local Tc, sc = fixbLoad(repairedA)
+	Tc.cmd('fixb')
+	check(sc.body == repairedA and sc.edits == 0,
+		'V-c: complete body is left byte-for-byte unchanged (no edit)')
+	Tc.cmd('fixb')
+	check(sc.body == repairedA and sc.edits == 0,
+		'V-c: second run on a complete body is identical')
+	check(Tc.out():find('already has stop, clear, and dismount lines', 1, true) ~= nil,
+		'V-c: complete body reports no change needed')
+
+	-- V-d: dismount present mid-body -> not duplicated, not moved; the other
+	-- lines keep their content and relative order around it.
+	local Td, sd = fixbLoad('/cleartarget\n/dismount [mounted]\n/customline')
+	Td.cmd('fixb')
+	check(sd.body == '/stopspelltarget\n/stopcasting\n/cleartarget\n/dismount [mounted]\n/customline',
+		'V-d: mid-body dismount stays put, other lines preserved in order')
+	check(countLine(sd.body, '/dismount [mounted]') == 1,
+		'V-d: dismount line is not duplicated')
+
+	-- V-e: combat guard still blocks everything (no edit, body untouched).
+	local Te, se = fixbLoad('/cleartarget', { inCombat = true })
+	Te.cmd('fixb')
+	check(se.body == '/cleartarget' and se.edits == 0,
+		'V-e: in combat the body is untouched and EditMacro is never called')
+	check(Te.out():find('not allowed in combat', 1, true) ~= nil,
+		'V-e: combat guard message unchanged')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))

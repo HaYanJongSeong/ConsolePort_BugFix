@@ -35,7 +35,7 @@ local ADDON_NAME_ARG, ADDON_ENV_ARG = ...
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.18'
+M.Version = '0.1.19'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -1790,14 +1790,24 @@ local function fixb()
 	for line in (body .. '\n'):gmatch('([^\n]*)\n') do
 		present[line:match('^%s*(.-)%s*$'):lower()] = true
 	end
+	-- 0.1.19: also guarantee '/cleartarget' and '/dismount [mounted]' (PAD2
+	-- dismount broke when the latter was absent). Missing stop/clear lines
+	-- are prepended in that order; an existing '/dismount [mounted]' anywhere
+	-- is left exactly where it is, a missing one is appended as the last
+	-- line. Every other line keeps its content and relative order, so a
+	-- second run on the result is byte-identical (and edits nothing).
 	local prefix = {}
-	for _, line in ipairs({ '/stopspelltarget', '/stopcasting' }) do
+	for _, line in ipairs({ '/stopspelltarget', '/stopcasting', '/cleartarget' }) do
 		if not present[line] then prefix[#prefix + 1] = line end
 	end
 	local newline = body:match('\r?\n') or '\n'
 	local updated = #prefix > 0 and (table.concat(prefix, newline) .. newline .. body) or body
+	if not present['/dismount [mounted]'] then
+		updated = updated:sub(-1) == '\n' and (updated .. '/dismount [mounted]')
+			or (updated .. newline .. '/dismount [mounted]')
+	end
 	if #updated > 255 then return target .. ' would exceed 255 bytes' end
-	if #prefix == 0 then return target .. ' already has both stop lines' end
+	if updated == body then return target .. ' already has stop, clear, and dismount lines' end
 
 	-- Same body-only signature as Blizzard_MacroUI. No create/binding fallback.
 	local okEdit = safeCall(rawget(_G, 'EditMacro'), index, nil, nil, updated)
@@ -1841,4 +1851,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.18'
+M.Version = '0.1.19'

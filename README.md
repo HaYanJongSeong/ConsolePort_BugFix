@@ -92,6 +92,10 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 /cpbugfix clear           diag 와 errors 초기화(사용자 요청 시)
 /cpbugfix record on|off   BugFixRecord 켜기/끄기(콘솔포트 설정에도 그대로 반영).
                            인자 없음은 현재 상태만 출력
+/cpbugfix fixb            비전투 중 CPEQ_Clear 매크로 정규화(0.1.19): 누락된
+                          /stopspelltarget·/stopcasting·/cleartarget는 순서대로 앞에 넣고,
+                          /dismount [mounted]가 없으면 마지막 줄에 추가한다(이미 있으면
+                          중복·이동 없음). 다른 줄은 그대로 두고 readback으로 검증한다.
 ```
 
 ## ConsolePort 설정
@@ -108,7 +112,8 @@ Smart 아이콘은 `diag.smart.icon`에 기록한다. `status`와 `dump`는 `rec
 
 `state`/`key`/`macro`/`cpeq`/`rpc`/`status`/`dump` 는 읽기 전용이다. `click` 은 위 조건에서만
 실행되는 유일한 프레임 조작 명령이고, `record` 는 자기 설정(`BugFixRecord`)만 바꾸는
-설정 명령이다. 모든 클라이언트 읽기는 pcall·시크릿 가드를 거친다. `SetBinding`/`SetCVar`는
+설정 명령이다. `fixb` 는 비전투 중에 `CPEQ_Clear` 본문만 정규화하는 매크로 수정 명령으로,
+완성된 본문에서는 아무것도 바꾸지 않는다(멱등). 모든 클라이언트 읽기는 pcall·시크릿 가드를 거친다. `SetBinding`/`SetCVar`는
 어떤 명령에서도 호출하지 않으며, ConsolePort 설정은 `record`가 자기 키 하나를 쓰는 경우만
 호출한다.
 
