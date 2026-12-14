@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.21 - 2026-12-14
+
+- 프레임 접근 전에 `IsForbidden`을 검사한다. 접근 금지·검사 실패·보호 값이면 해당 객체를 건너뛰고 부모 탐색을 중단해 같은 접근 오류가 누적되지 않도록 했다.
+- `dump`와 `diag.actionEvidence`에 Bar·Targeting·LAB의 실제 API 유무와 실제 `frame.OnEvent`와 `ActionBarActionButtonMixin.OnEvent` 일치 건수를 추가했다. 이벤트 등록표별 최대 512개, 공개 버튼명·슬롯 출처 예시 2개만 확인하며 Blizzard 버튼의 등록 슬롯·OnEvent·action 오염도 확인한다. 로그인·로그아웃 표본을 별도로 보존하며 하트비트에서는 재검사하지 않는다. 등록·출처는 오류 원인을 입증하지 않는다.
+
 ## 0.1.20 - 2026-12-14
 
 - 통합 Extra의 CPSoftTip 버전과 FishAssist 로그 건수·마지막 이벤트·시각을 독립 애드온 정보와 분리했다. 공개 아이콘 API의 바인딩·후보 판정과 버튼 단계도 기록한다.

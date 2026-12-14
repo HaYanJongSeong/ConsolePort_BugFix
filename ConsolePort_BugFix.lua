@@ -35,7 +35,7 @@ local ADDON_NAME_ARG, ADDON_ENV_ARG = ...
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.20'
+M.Version = '0.1.21'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -293,11 +293,27 @@ end
 
 -- Mouse-hover snapshot. Every read is pcall guarded and secret strings are
 -- dropped. Nothing creates, moves, shows or hides a frame.
-local function objectMethod(obj, method)
+-- An unavailable permission probe is not a diagnostic error. Plain Lua
+-- objects without this widget API remain supported. Never cache permission.
+local function accessibleObject(obj)
 	local kind = type(obj)
-	if (kind ~= 'table' and kind ~= 'userdata') or not readable(obj) then return nil end
+	if (kind ~= 'table' and kind ~= 'userdata') or not readable(obj) then return false end
+	local ok, probe = pcall(function() return obj.IsForbidden end)
+	if not ok then return false end
+	if type(probe) == 'nil' then return true end
+	if not readable(probe) or type(probe) ~= 'function' then return false end
+	local success, forbidden = pcall(probe, obj)
+	return success and readable(forbidden) and forbidden == false
+end
+
+local function lookupMethod(obj, method)
 	local ok, fn = safeCall(function() return obj[method] end)
 	if ok and type(fn) == 'function' and readable(fn) then return fn end
+end
+
+local function objectMethod(obj, method)
+	if not accessibleObject(obj) then return nil end
+	return lookupMethod(obj, method)
 end
 
 local function readField(obj, method)
@@ -309,8 +325,9 @@ local function readField(obj, method)
 end
 
 local function frameLabel(f)
-	local nameFn = objectMethod(f, 'GetName')
-	local typeFn = objectMethod(f, 'GetObjectType')
+	if not accessibleObject(f) then return nil end
+	local nameFn = lookupMethod(f, 'GetName')
+	local typeFn = lookupMethod(f, 'GetObjectType')
 	if not nameFn and not typeFn then return nil end
 	local _, name = safeCall(nameFn, f)
 	local _, obj = safeCall(typeFn, f)
@@ -417,7 +434,7 @@ end
 -- Read one frame attribute, pcall guarded, secret filtered. 'macrotext' is
 -- clipped to SMART_MACRO_MAX characters.
 local function attrValue(btn, name)
-	if not readable(btn) then return false end
+	if not accessibleObject(btn) then return false end
 	local okf, fn = safeCall(function() return btn.GetAttribute end)
 	if not okf or not readable(fn) or type(fn) ~= 'function' then return false end
 	local ok, v = safeCall(fn, btn, name)
@@ -557,7 +574,7 @@ local function observe(fn, ...)
 end
 
 local function observedMember(obj, key)
-	if not readable(obj) or (type(obj) ~= 'table' and type(obj) ~= 'userdata') then return nil end
+	if not accessibleObject(obj) then return nil end
 	return observe(function() return obj[key] end)
 end
 
@@ -637,7 +654,7 @@ local function crossbarSummary()
 	local lab, minor = observedCall(rawget(_G, 'LibStub'), 'GetLibrary', 'LibActionButton-1.0', true)
 	for _, name in ipairs({ CROSSBAR_Y, CLUSTER_Y }) do
 		local slot = rawget(_G, name)
-		if readable(slot) and (type(slot) == 'table' or type(slot) == 'userdata') then
+		if accessibleObject(slot) then
 			local icon = observedMember(slot, 'icon')
 			local labGlow = labGlowSummary(lab, minor, slot)
 			local background = labGlow and labGlow.state == 'blocked'
@@ -937,7 +954,92 @@ local function snapshotSmart()
 	if not pcall(retainSilkWyrm, d, s) then recordError('silk wyrm: probe failed') end
 end
 
-local function snapshot()
+-- Registry membership and slot provenance are observations, not attribution.
+-- Iterate values for both the dense button array and the keyed action map.
+local function slotEvidence(obj, key)
+	local probe = rawget(_G, 'issecurevariable')
+	if type(probe) ~= 'function' or not readable(probe) then return 'unknown' end
+	-- Some clients reject non-string registry keys. Never coerce a key.
+	local ok, secure, source = pcall(probe, obj, key)
+	if not ok or not readable(secure) or type(secure) ~= 'boolean' then return 'unknown' end
+	if secure then return 'secure' end
+	if readable(source) and type(source) == 'string' and #source <= 48 and source:match('^[%w_%-]+$') then
+		return 'tainted:' .. source, true
+	end
+	return 'tainted', true
+end
+
+local function registryEvidence(global, handler)
+	local frames = observedMember(rawget(_G, global), 'frames')
+	if type(frames) ~= 'table' then return false end
+	local r = { scanned = 0, relevant = 0, matches = 0, nativeTainted = 0, samples = {}, capped = false }
+	local key
+	while r.scanned < 512 do
+		local ok, k, button = pcall(next, frames, key)
+		if not ok or not readable(k) then
+			r.incomplete = not ok or type(k) ~= 'nil'
+			return r
+		end
+		key = k
+		r.scanned = r.scanned + 1
+		local name = observedCall(button, 'GetName')
+		if type(name) == 'string' and #name <= 64 and name:match('^[%w_]+$') then
+			local addon = name:match('^ConsolePort') or name:match('^CP') or name:match('^LAB')
+				or name:match('^LibActionButton')
+			local native = name:match('^ActionButton%d+$') or name:match('^MultiBar%w+Button%d+$')
+				or name:match('^OverrideActionBarButton%d+$') or name:match('^ExtraActionButton%d+$')
+				or name:match('^PetActionButton%d+$') or name:match('^StanceButton%d+$')
+			if addon or native then
+				local method = observedMember(button, 'OnEvent')
+				local match = handler and rawequal(method, handler)
+				local slot, ts = slotEvidence(frames, key)
+				local event, te = slotEvidence(button, 'OnEvent')
+				local action, ta = slotEvidence(button, 'action')
+				local flagged = native and (ts or te or ta)
+				if flagged then r.nativeTainted = r.nativeTainted + 1 end
+				if addon or flagged then
+					r.relevant = r.relevant + 1
+					if match then r.matches = r.matches + 1 end
+					if (match or flagged) and #r.samples < 2 then
+						r.samples[#r.samples + 1] = name .. '@' .. slot .. '/OnEvent=' .. event .. '/action=' .. action
+					end
+				end
+			end
+		end
+	end
+	r.capped = true
+	return r
+end
+
+local function actionEvidence()
+	local manager = rawget(_G, 'ConsolePortBarManager')
+	local targeting = rawget(_G, 'ConsolePortTargetingHandler')
+	local stub = rawget(_G, 'LibStub')
+	local lab, minor
+	if type(observedMember(stub, 'GetLibrary')) == 'function' then
+		lab, minor = observedCall(stub, 'GetLibrary', 'LibActionButton-1.0', true)
+	elseif readable(stub) then
+		lab, minor = observe(function() return stub('LibActionButton-1.0', true) end)
+	end
+	local mixin = 'ActionBarActionButtonMixin'
+	local handler = observedMember(rawget(_G, mixin), 'OnEvent')
+	if type(handler) ~= 'function' then
+		mixin = 'ActionButtonMixin'
+		handler = observedMember(rawget(_G, mixin), 'OnEvent')
+	end
+	if type(handler) ~= 'function' then handler = nil end
+	return {
+		presentation = type(observedMember(manager, 'SetSmartCrossbarPresentation')) == 'function',
+		reticle = type(observedMember(targeting, 'GetReticleTooltipFailure')) == 'function',
+		lab = type(lab) == 'table', labMinor = type(minor) == 'number' and scalar(minor) or false,
+		labProvider = type(observedMember(lab, 'SetCrossbarPresentationProvider')) == 'function',
+		handler = handler ~= nil, mixin = handler and mixin or false, at = now(),
+		buttons = registryEvidence('ActionBarButtonEventsFrame', handler),
+		actions = registryEvidence('ActionBarActionEventsFrame', handler),
+	}
+end
+
+local function snapshot(skipEvidence)
 	local d = ensureDiag()
 	d.version = M.Version
 	d.savedAt = now()
@@ -945,15 +1047,21 @@ local function snapshot()
 	d.loadedAddons = scanAddons()
 	d.bindings = scanBindings()
 	d.units = scanUnits()
+	if not skipEvidence then d.actionEvidence = observe(actionEvidence) or false end
 	return d
 end
 
-local function record(forceHover)
+local function record(forceHover, event)
 	-- 0.1.17 gate: the single recording entry point. When off, no snapshot,
 	-- smart or hover sample is taken and no read can record an error; the
 	-- existing diag is returned untouched (slash status keeps reading it).
 	if not recordEnabled() then return db.diag end
-	local d = snapshot()
+	local capture = event == 'PLAYER_LOGIN' or event == 'PLAYER_LOGOUT'
+	local d = snapshot(not capture and ensureDiag().actionEvidence ~= nil)
+	if capture then
+		local key = event == 'PLAYER_LOGIN' and 'actionEvidenceLogin' or 'actionEvidenceLogout'
+		d[key] = d.actionEvidence
+	end
 	snapshotSmart()
 	snapshotHover(forceHover == true)
 	return d
@@ -1076,6 +1184,18 @@ local function statusLines()
 	}, d, 'CPBugFix:')
 end
 
+local function evidenceLine(e)
+	if type(e) ~= 'table' then return 'action evidence unavailable' end
+	local function counts(r)
+		if type(r) ~= 'table' then return '?' end
+		return ('%s/%d/%d%s nativeTainted=%d %s'):format(e.handler and tostring(r.matches) or '?', r.relevant,
+			r.scanned, (r.capped or r.incomplete) and '+' or '', r.nativeTainted or 0, table.concat(r.samples, ','))
+	end
+	return ('evidence only: presentation=%s reticle=%s LAB=%s minor=%s provider=%s OnEvent/relevant/scanned buttons=%s actions=%s'):format(
+		tostring(e.presentation), tostring(e.reticle), tostring(e.lab), tostring(e.labMinor),
+		tostring(e.labProvider), counts(e.buttons), counts(e.actions))
+end
+
 local function dumpLines()
 	local d = db.diag
 	if type(d) ~= 'table' or d.at == nil then
@@ -1112,6 +1232,7 @@ local function dumpLines()
 		'CPBugFix dump: hover=' .. oneline(h.frame) .. ' chain=' .. oneline(h.parentChain),
 		'CPBugFix dump: smart=' .. smartLine(d.smart),
 		'CPBugFix dump: tooltip=' .. oneline(h.tooltip),
+		'CPBugFix dump: ' .. evidenceLine(d.actionEvidence),
 		'CPBugFix dump: lastError=' .. (lastErr and oneline(lastErr.msg) or 'none'),
 	}, d, 'CPBugFix dump:')
 end
@@ -1200,7 +1321,7 @@ end
 -- A frame is clickable here only when it reports a button object type. Nothing
 -- is changed except one LeftButton click on that existing button.
 local function isButton(obj)
-	if not readable(obj) then return false end
+	if not accessibleObject(obj) then return false end
 	local okf, fn = pcall(function() return obj.GetObjectType end)
 	if not okf or not readable(fn) or type(fn) ~= 'function' then return false end
 	local ok, t = pcall(fn, obj)
@@ -1691,7 +1812,7 @@ local function handleEvent(_, event, arg1)
 	if event == 'PLAYER_LOGIN' or event == 'PLAYER_LOGOUT' then
 		-- Update memory only; the client owns SavedVariables serialization.
 		if event == 'PLAYER_LOGIN' then initCPIntegration('player-login') end
-		record(true)
+		record(true, event)
 		return
 	end
 	if event == 'PLAYER_ENTERING_WORLD' then
@@ -1876,4 +1997,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.20'
+M.Version = '0.1.21'

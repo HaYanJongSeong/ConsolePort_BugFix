@@ -1,6 +1,6 @@
 ## Interface: 120105, 120107, 16001
 ## Title: ConsolePort_BugFix
-## Version: 0.1.20
+## Version: 0.1.21
 ## Notes: Diagnostics recorder for the ConsolePort addon stack. Disable to stop recording.
 ## SavedVariables: CPBugFixDB
 ## RequiredDeps: ConsolePort

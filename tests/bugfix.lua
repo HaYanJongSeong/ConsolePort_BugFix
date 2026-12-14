@@ -257,7 +257,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.20', 'A: module loaded, version 0.1.17')
+	check(M ~= nil and M.Version == '0.1.21', 'A: module loaded, version 0.1.17')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -270,7 +270,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.20', 'A: diag.version is 0.1.17')
+	check(d.version == '0.1.21', 'A: diag.version is 0.1.17')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -412,8 +412,8 @@ do
 	local out = T.out()
 	local lines = 1
 	for _ in out:gmatch('\n') do lines = lines + 1 end
-	check(out:find('CPBugFix dump:', 1, true) ~= nil and lines <= 10,
-		'E: /cpbugfix dump prints a <=10 line summary')
+	check(out:find('CPBugFix dump:', 1, true) ~= nil and lines <= 11,
+		'E: /cpbugfix dump prints a <=11 line summary')
 	T.cmd('clear')
 	check(next(_G.CPBugFixDB.diag) == nil, 'E: clear empties diag')
 	check(#_G.CPBugFixDB.errors == 0, 'E: clear empties errors')
@@ -461,6 +461,40 @@ do
 	_G.CPEQButton = setmetatable({}, { __index = function() error(payload) end })
 	M.SnapshotSmart()
 	check(M.GetDiag().smart.button.name == false and calls == 0, 'protected button lookup preserves smart snapshot')
+end
+
+do
+	local accesses, secret = 0, {}
+	local function blocked(probe)
+		return setmetatable({ IsForbidden = probe }, { __index = function(_, key)
+			if key == 'IsForbidden' then error('probe lookup denied') end
+			accesses = accesses + 1
+			error('forbidden object access: ' .. key)
+		end })
+	end
+	local denied = blocked(function() return true end)
+	local failed = blocked(function() error('probe failed') end)
+	local hidden = blocked(function() return secret end)
+	local child = { IsForbidden = function() return false end, GetName = function() return 'Child' end,
+		GetObjectType = function() return 'Button' end, GetParent = function() return denied end }
+	local list = { child, denied, failed, hidden, blocked(nil), blocked(secret), secret }
+	local T, M = loadMod({ hover = { foci = list, focus = failed }, button = denied,
+		isSecret = function(v) return v == secret end })
+	_G.ActionBarButtonEventsFrame = { frames = list }
+	_G.GameTooltip = hidden
+	_G.CPB_PAD4 = failed
+	for i = 1, 8 do M.Snapshot(); M.Record(true) end
+	check(M.GetDiag().hover.parentChain == 'Child(Button)' and M.GetDiag().hover.foci == 'Child',
+		'F: hover chain stops before forbidden parent and omits inaccessible foci')
+	_G.GetMouseFoci = function() return { denied } end
+	for i = 1, 8 do M.SnapshotHover(false) end
+	check(accesses == 0 and M.GetDiag().hover.frame == false, 'F: zero forbidden member reads including legacy fallback')
+	check(#M.GetDB().errors == 0, 'F: repeated denied probes record zero errors')
+	_G.GetMouseFocus = function() error('unrelated focus failure', 0) end
+	M.SnapshotHover(false)
+	check(#M.GetDB().errors == 1 and M.GetDB().errors[1].msg == 'unrelated focus failure',
+		'F: unrelated failures remain visible')
+	_G.ActionBarButtonEventsFrame, _G.CPB_PAD4 = nil, nil
 end
 
 -- F: secret values and missing APIs are tolerated
@@ -733,7 +767,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.20', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.21', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -774,7 +808,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.20', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.21', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -1053,7 +1087,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.20', 'M: code version is 0.1.17')
+	check(M ~= nil and M.Version == '0.1.21', 'M: code version is 0.1.17')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1133,7 +1167,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.20',
+	check(M ~= nil and M.Version == '0.1.21',
 		'O1: file scope completed despite a rejected event (version 0.1.17)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
@@ -1153,7 +1187,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.20',
+	check(M2 ~= nil and M2.Version == '0.1.21',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1319,7 +1353,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.20' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.21' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1785,6 +1819,65 @@ do
 		'V-e: in combat the body is untouched and EditMacro is never called')
 	check(Te.out():find('not allowed in combat', 1, true) ~= nil,
 		'V-e: combat guard message unchanged')
+end
+
+do
+	local T, M = loadMod({ isSecret = function(v) return v == 'CPSecret' end })
+	local e = M.GetDiag().actionEvidence
+	check(not e.presentation and not e.reticle and not e.labProvider and not e.buttons, 'W: missing features')
+	local function handler() end
+	_G.ConsolePortBarManager = { SetSmartCrossbarPresentation = handler }
+	_G.ConsolePortTargetingHandler = { GetReticleTooltipFailure = handler }
+	_G.LibStub = function(major, silent)
+		assert(major == 'LibActionButton-1.0' and silent)
+		return { SetCrossbarPresentationProvider = handler }, 171
+	end
+	local function other() end
+	_G.ActionBarActionButtonMixin = { OnEvent = handler }
+	_G.ActionButtonMixin = { OnEvent = other }
+	local function button(name, fn)
+		return { GetName = function() return name end, OnEvent = fn,
+			GetScript = function() return fn == handler and other or handler end }
+	end
+	local array = { button('CPB_PAD4', handler), button('CPSecret', handler), button('Other', handler),
+		button('LAB2', 'CPSecret') }
+	local map = { arbitrary = button('CPEQButton', handler) }
+	_G.ActionBarButtonEventsFrame = { frames = array }
+	_G.ActionBarActionEventsFrame = { frames = map }
+	_G.issecurevariable = function(t, k)
+		if t == array and k == 1 then return false, 'ConsolePort_Bar' end
+		return false, 'CPSecret'
+	end
+	e = M.Snapshot().actionEvidence
+	check(e.presentation and e.reticle and e.labProvider and e.labMinor == 171, 'W: effective APIs')
+	check(e.buttons.scanned == 4 and e.buttons.relevant == 2 and e.buttons.matches == 1
+		and e.actions.matches == 1, 'W: array and map values, secret name and method, dispatch differs from GetScript')
+	T.clearPrints(); T.cmd('dump')
+	check(T.out():find('CPB_PAD4@tainted:ConsolePort_Bar', 1, true) and T.out():find('CPEQButton@tainted', 1, true)
+		and not T.out():find('CPSecret', 1, true), 'W: slot provenance, secret source omitted')
+	array[1], array[2] = button('ActionButton1', other), button('MultiBarBottomLeftButton2', handler)
+	array[3], array[4] = button('ActionButton3', handler), button('ActionButton4', handler)
+	_G.issecurevariable = function(t, k)
+		if t == array and k == 1 then return false, 'SlotOwner' end
+		if t == array[2] and k == 'OnEvent' then return false, 'EventOwner' end
+		if t == array[3] and k == 'action' then return false, 'ActionOwner' end
+		return true
+	end
+	T.fire('PLAYER_LOGIN')
+	e = M.GetDiag().actionEvidenceLogin
+	check(e.buttons.nativeTainted == 3 and e.buttons.matches == 2 and e.buttons.relevant == 3
+		and e.buttons.samples[2]:find('OnEvent=tainted:EventOwner', 1, true), 'W: native slot, method and action provenance')
+	_G.ActionBarActionButtonMixin = nil
+	for i = 1, 600 do array[i] = button('LAB' .. i, handler) end
+	M.Record(false)
+	check(M.GetDiag().actionEvidence == e, 'W: heartbeat does not rescan')
+	T.fire('PLAYER_LOGOUT')
+	local last = M.GetDiag().actionEvidenceLogout
+	check(last.mixin == 'ActionButtonMixin' and last.buttons.matches == 0 and M.GetDiag().actionEvidenceLogin == e,
+		'W: fallback only when primary absent; logout preserves login')
+	_G.ActionBarActionButtonMixin = { OnEvent = handler }
+	local r = M.Snapshot().actionEvidence.buttons
+	check(r.scanned == 512 and r.capped and r.matches == 512 and #r.samples == 2, 'W: scan and sample caps')
 end
 
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))
