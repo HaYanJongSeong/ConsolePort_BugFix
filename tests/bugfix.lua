@@ -257,7 +257,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.19', 'A: module loaded, version 0.1.17')
+	check(M ~= nil and M.Version == '0.1.20', 'A: module loaded, version 0.1.17')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -270,7 +270,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.19', 'A: diag.version is 0.1.17')
+	check(d.version == '0.1.20', 'A: diag.version is 0.1.17')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -426,6 +426,43 @@ do
 end
 
 --------------------------------------------------------------------------------
+do
+	local T, M = loadMod({ cpeq = { Version = '0.13.11', GetIconSnapshot = function()
+		return { appliedBindingKey = 'PAD4', candidateAutoEligible = false, candidateAutoReason = 'manual' }
+	end }, button = { GetAttribute = function(_, k) if k == 'step' then return 2 end end }, versions = { ExtraQuestButton = '120107.74' } })
+	_G.CPSoftTip = { Version = '0.6.9' }
+	local entry = { t = 10, event = 'db-ready', msg = 'private' }
+	_G.ConsolePort_FishAssistDB = { log = { entry } }
+	M.SnapshotSmart()
+	local s = M.GetDiag().smart
+	check(s.cpeq.bindingKey == 'PAD4' and s.cpeq.step == 2, 'merged Extra uses icon and button fallbacks')
+	check(s.icon.candidateAutoEligible == false and s.icon.candidateAutoReason == 'manual', 'candidate reason retained')
+	check(s.fishLog.count == 1 and s.fishLog.event == 'db-ready' and s.fishLog.t == 10 and not s.fishLog.msg, 'fish summary excludes raw messages')
+	T.clearPrints(); T.cmd('dump')
+	check(T.out():find('SoftTip=0.6.9', 1, true) and T.out():find('EQB=120107.74', 1, true) and T.out():find('FishLog=1', 1, true), 'merged module dump')
+	_G.canaccessvalue = function(v) if v == 'db-ready' then error('blocked') end return true end
+	M.SnapshotSmart()
+	check(M.GetDiag().smart.fishLog.event == false and entry.event == 'db-ready', 'access probe failure drops event without mutation')
+	_G.CPSoftTip, _G.ConsolePort_FishAssistDB, _G.canaccessvalue = nil, nil, nil
+	local calls = 0
+	local payload = setmetatable({}, { __tostring = function() calls = calls + 1; error('unsafe') end })
+	_G.GetBindingAction = function() error(payload) end
+	local ok = pcall(M.Snapshot)
+	local errors = M.GetDB().errors
+	check(ok and calls == 0 and #errors == 5 and errors[5].msg == '[unavailable]', 'opaque errors cannot break logging')
+	_G.issecretvalue = function(v) return v == 'private' end
+	_G.GetBindingAction = function() error('private', 0) end
+	M.Snapshot()
+	check(errors[5].msg == '[unavailable]', 'secret errors are redacted')
+	_G.GetBindingAction = nil
+	_G.CPEQ.GetCastMode = function() error('cast failure', 0) end
+	M.SnapshotSmart()
+	check(errors[5].msg == 'cast failure' and M.GetDiag().smart.cpeq.castmode == false, 'accessor failure logged without losing snapshot')
+	_G.CPEQButton = setmetatable({}, { __index = function() error(payload) end })
+	M.SnapshotSmart()
+	check(M.GetDiag().smart.button.name == false and calls == 0, 'protected button lookup preserves smart snapshot')
+end
+
 -- F: secret values and missing APIs are tolerated
 --------------------------------------------------------------------------------
 do
@@ -696,7 +733,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.19', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.20', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -737,7 +774,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.19', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.20', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -1016,7 +1053,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.19', 'M: code version is 0.1.17')
+	check(M ~= nil and M.Version == '0.1.20', 'M: code version is 0.1.17')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1096,7 +1133,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.19',
+	check(M ~= nil and M.Version == '0.1.20',
 		'O1: file scope completed despite a rejected event (version 0.1.17)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
@@ -1116,7 +1153,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.19',
+	check(M2 ~= nil and M2.Version == '0.1.20',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1282,7 +1319,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.19' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.20' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 

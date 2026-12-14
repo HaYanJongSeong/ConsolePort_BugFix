@@ -35,7 +35,7 @@ local ADDON_NAME_ARG, ADDON_ENV_ARG = ...
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.19'
+M.Version = '0.1.20'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -124,16 +124,33 @@ local function adoptSaved()
 	adopted = true
 end
 
+-- A value may come back as a "secret" in restricted contexts. Such values are
+-- never stored or tostring'd.
+local function readable(v)
+	if type(v) == 'nil' then return false end
+	local isSecret = rawget(_G, 'issecretvalue')
+	local canAccess = rawget(_G, 'canaccessvalue')
+	if type(isSecret) == 'function' then
+		local ok, secret = pcall(isSecret, v)
+		if not ok or secret ~= false then return false end
+	end
+	if type(canAccess) == 'function' then
+		local ok, access = pcall(canAccess, v)
+		if not ok or access ~= true then return false end
+	end
+	return true
+end
+
 local function now()
 	local f = rawget(_G, 'time')
 	if type(f) == 'function' then
 		local ok, v = pcall(f)
-		if ok and type(v) == 'number' then return v end
+		if ok and readable(v) and type(v) == 'number' then return v end
 	end
 	local gt = rawget(_G, 'GetTime')
 	if type(gt) == 'function' then
 		local ok, v = pcall(gt)
-		if ok and type(v) == 'number' then return v end
+		if ok and readable(v) and type(v) == 'number' then return v end
 	end
 	return nil
 end
@@ -160,7 +177,7 @@ local function randomCode(n)
 		local idx
 		if type(rnd) == 'function' then
 			local ok, v = pcall(rnd, 1, #chars)
-			if ok and type(v) == 'number' then idx = v end
+			if ok and readable(v) and type(v) == 'number' then idx = v end
 		end
 		idx = idx or (((seed + i * 7) % #chars) + 1)
 		out[i] = chars:sub(idx, idx)
@@ -180,27 +197,15 @@ local function ensureSession()
 	return d
 end
 
--- A value may come back as a "secret" in restricted contexts. Such values are
--- never stored or tostring'd.
-local function readable(v)
-	if v == nil then return false end
-	local isSecret = rawget(_G, 'issecretvalue')
-	local canAccess = rawget(_G, 'canaccessvalue')
-	if type(isSecret) == 'function' then
-		local ok, secret = pcall(isSecret, v)
-		if ok and secret then return false end
-	end
-	if type(canAccess) == 'function' then
-		local ok, access = pcall(canAccess, v)
-		if ok and access == false then return false end
-	end
-	return true
+local function text(v)
+	if not readable(v) or type(v) ~= 'string' or v == '' then return nil end
+	return v
 end
 
-local function text(v)
-	if type(v) ~= 'string' or v == '' then return nil end
-	if not readable(v) then return nil end
-	return v
+-- Never invoke error-object metamethods or stringify restricted payloads.
+local function errorText(v)
+	if readable(v) and (type(v) == 'string' or type(v) == 'number') then return tostring(v) end
+	return '[unavailable]'
 end
 
 local function recordError(msg)
@@ -209,7 +214,7 @@ local function recordError(msg)
 		list = {}
 		db.errors = list
 	end
-	list[#list + 1] = { at = now(), msg = tostring(msg) }
+	list[#list + 1] = { at = now(), msg = errorText(msg) }
 	while #list > MAX_ERRORS do table.remove(list, 1) end
 end
 
@@ -402,7 +407,7 @@ end
 -- Scalar read from a plain Lua table without indexing a nil/foreign object.
 local function tableScalar(t, key)
 	if type(t) ~= 'table' or not readable(t) then return false end
-	local ok, v = pcall(function() return t[key] end)
+	local ok, v = safeCall(function() return t[key] end)
 	if not ok or not readable(v) then return false end
 	local tv = type(v)
 	if tv == 'string' or tv == 'number' or tv == 'boolean' then return v end
@@ -412,10 +417,10 @@ end
 -- Read one frame attribute, pcall guarded, secret filtered. 'macrotext' is
 -- clipped to SMART_MACRO_MAX characters.
 local function attrValue(btn, name)
-	if btn == nil or not readable(btn) then return false end
-	local okf, fn = pcall(function() return btn.GetAttribute end)
-	if not okf or type(fn) ~= 'function' then return false end
-	local ok, v = pcall(fn, btn, name)
+	if not readable(btn) then return false end
+	local okf, fn = safeCall(function() return btn.GetAttribute end)
+	if not okf or not readable(fn) or type(fn) ~= 'function' then return false end
+	local ok, v = safeCall(fn, btn, name)
 	if not ok or not readable(v) then return false end
 	local tv = type(v)
 	if tv == 'string' then
@@ -430,31 +435,31 @@ local function attrValue(btn, name)
 end
 
 local function buttonSummary(btn)
-	if btn == nil or not readable(btn) then return false end
+	if not readable(btn) then return false end
 	local out = {}
 	out.type = attrValue(btn, 'type')
 	out.step = attrValue(btn, 'step')
 	out.macrotext = attrValue(btn, 'macrotext')
 	out.macroItem1 = attrValue(btn, 'macroItem1')
 	out.macroSpell1 = attrValue(btn, 'macroSpell1')
-	out.shown = readBool(btn.IsShown, btn)
-	out.enabled = readBool(btn.IsEnabled, btn)
-	out.name = readText(btn.GetName, btn) or false
+	out.shown = readBool(objectMethod(btn, 'IsShown'), btn)
+	out.enabled = readBool(objectMethod(btn, 'IsEnabled'), btn)
+	out.name = readText(objectMethod(btn, 'GetName'), btn) or false
 	return out
 end
 
 -- Only documented CPEQ accessors are called. No db / global-field poking.
 local function cpeqSummary()
 	local api = rawget(_G, 'CPEQ')
-	if api == nil or not readable(api) then return false end
+	if not readable(api) then return false end
 	local out = {}
-	local okv, version = pcall(function() return api.Version end)
+	local okv, version = safeCall(function() return api.Version end)
 	out.version = (okv and readable(version) and type(version) == 'string')
 		and version or false
 	local function call(name)
-		local okf, fn = pcall(function() return api[name] end)
-		if not okf or type(fn) ~= 'function' then return false end
-		local okc, v = pcall(fn)
+		local okf, fn = safeCall(function() return api[name] end)
+		if not okf or not readable(fn) or type(fn) ~= 'function' then return false end
+		local okc, v = safeCall(fn)
 		if not okc or not readable(v) then return false end
 		local tv = type(v)
 		if tv == 'string' or tv == 'number' or tv == 'boolean' then return v end
@@ -480,7 +485,7 @@ local function cpeqDBSummary()
 		'item', 'xhair' }) do
 		out[key] = tableScalar(t, key)
 	end
-	local oks, spell = pcall(function() return t.spell end)
+	local oks, spell = safeCall(function() return t.spell end)
 	if oks and readable(spell) and type(spell) == 'table' then
 		out.spellName = tableScalar(spell, 'name')
 		out.spellId = tableScalar(spell, 'id')
@@ -512,7 +517,7 @@ local ICON_FIELDS = {
 	'slot', 'slotSource', 'source', 'texture', 'hideReason',
 	'slotShown', 'slotVisible', 'slotStrata', 'slotLevel', 'slotEffectiveAlpha',
 	'overlayShown', 'overlayVisible', 'overlayStrata', 'overlayLevel', 'overlayEffectiveAlpha',
-	'candidate', 'candidateActive', 'appliedCandidate', 'appliedItem', 'appliedSpell', 'appliedAction',
+	'candidate', 'candidateActive', 'candidateAutoEligible', 'candidateAutoReason', 'appliedCandidate', 'appliedItem', 'appliedSpell', 'appliedAction',
 	'buttonType', 'buttonShown', 'buttonVisible', 'driver', 'driverState',
 	'bindingKey', 'appliedBindingKey', 'bindingPending', 'bindingBase', 'bindingEffective',
 }
@@ -520,13 +525,13 @@ local ICON_FIELDS = {
 local function smartIcon()
 	local api = rawget(_G, 'CPEQ')
 	if not readable(api) or type(api) ~= 'table' then return false end
-	local ok, fn = pcall(function() return api.GetIconSnapshot end)
+	local ok, fn = safeCall(function() return api.GetIconSnapshot end)
 	if not ok or not readable(fn) then return false end
 	local got, icon = safeCall(fn)
 	if not got or not readable(icon) or type(icon) ~= 'table' then return false end
 	local out = {}
 	for _, key in ipairs(ICON_FIELDS) do
-		local read, v = pcall(function() return icon[key] end)
+		local read, v = safeCall(function() return icon[key] end)
 		if read and readable(v) then
 			local t = type(v)
 			if t == 'string' or t == 'number' or t == 'boolean' then out[key] = v end
@@ -697,13 +702,38 @@ local function inputSummary(icon)
 	return out
 end
 
+-- A persisted log is evidence only, not proof FishAssist is running.
+local function fishLogSummary()
+	local fish = rawget(_G, 'ConsolePort_FishAssistDB')
+	if not readable(fish) or type(fish) ~= 'table' then return false end
+	local ok, log = safeCall(function() return fish.log end)
+	if not ok or not readable(log) or type(log) ~= 'table' then return false end
+	local got, count = safeCall(function() return #log end)
+	if not got or not readable(count) or type(count) ~= 'number' then return false end
+	local out = { count = count }
+	if count > 0 then
+		local found, entry = safeCall(function() return log[count] end)
+		if found then
+			out.event = text(tableScalar(entry, 'event')) or false
+			out.t = tableScalar(entry, 't')
+		end
+	end
+	return out
+end
+
 local function buildSmart()
 	local s = {}
 	s.cpeq = cpeqSummary()
 	s.icon = smartIcon()
+	s.softTipVersion = text(tableScalar(rawget(_G, 'CPSoftTip'), 'Version')) or false
+	s.fishLog = fishLogSummary()
+	if s.cpeq and not s.cpeq.bindingKey and s.icon then
+		s.cpeq.bindingKey = text(s.icon.appliedBindingKey) or text(s.icon.bindingKey) or false
+	end
 	s.crossbar = crossbarSummary()
 	s.input = inputSummary(s.icon)
 	s.button = buttonSummary(rawget(_G, 'CPEQButton'))
+	if s.cpeq and not s.cpeq.step and s.button then s.cpeq.step = s.button.step end
 	s.clearButton = buttonSummary(rawget(_G, 'CPEQClearButton'))
 	s.binding = bindingSummary()
 	s.db = cpeqDBSummary()
@@ -868,7 +898,7 @@ local function retainSmartEvidence(d, s)
 		or hasPayloadValue(icon.appliedAction)
 		or (icon.candidateActive == true and hasPayloadValue(icon.candidate))) then
 		local row = { at = at, beat = beat }
-		for _, key in ipairs({ 'candidate', 'candidateActive', 'appliedCandidate',
+		for _, key in ipairs({ 'candidate', 'candidateActive', 'candidateAutoEligible', 'candidateAutoReason', 'appliedCandidate',
 			'appliedItem', 'appliedSpell', 'appliedAction', 'bindingKey', 'appliedBindingKey' }) do
 			row[key] = scalar(icon[key])
 		end
@@ -897,7 +927,7 @@ local function snapshotSmart()
 	local d = ensureDiag()
 	local ok, s = pcall(buildSmart)
 	if not ok then
-		recordError('smart: ' .. tostring(s))
+		recordError('smart: ' .. errorText(s))
 		return
 	end
 	d.smart = s
@@ -1052,6 +1082,8 @@ local function dumpLines()
 		return { 'CPBugFix dump: no snapshot yet' }
 	end
 	local h = type(d.hover) == 'table' and d.hover or {}
+	local smart = type(d.smart) == 'table' and d.smart or {}
+	local fish = type(smart.fishLog) == 'table' and smart.fishLog or {}
 	local addons = type(d.loadedAddons) == 'table' and d.loadedAddons or {}
 	local b = type(d.bindings) == 'table' and d.bindings or {}
 	local u = type(d.units) == 'table' and d.units or {}
@@ -1061,12 +1093,13 @@ local function dumpLines()
 		('CPBugFix dump: at=%s errors=%d v=%s beats=%s session=%s'):format(
 			tostring(d.at), #errs, tostring(d.version), tostring(d.beats or 0),
 			oneline(d.session)),
-		('CPBugFix dump: addons ConsolePort=%s SXB=%s SoftTip=%s CMC=%s EQB=%s'):format(
+		('CPBugFix dump: addons ConsolePort=%s SXB=%s standaloneSoftTip=%s CMC=%s EQB=%s Extra SoftTip=%s FishLog=%s lastEvent=%s'):format(
 			oneline(addons.ConsolePort and addons.ConsolePort.version),
 			oneline(addons.ConsolePort_SmartExtraButton and addons.ConsolePort_SmartExtraButton.version),
 			oneline(addons.ConsolePort_SoftTip and addons.ConsolePort_SoftTip.version),
 			oneline(addons.ConsolePort_CombatModeCrosshair and addons.ConsolePort_CombatModeCrosshair.version),
-			oneline(addons.ExtraQuestButton and addons.ExtraQuestButton.version)),
+			oneline(addons.ExtraQuestButton and addons.ExtraQuestButton.version),
+			oneline(smart.softTipVersion), oneline(fish.count), oneline(fish.event)),
 		'CPBugFix dump: bind PAD4=' .. oneline(b.PAD4)
 			.. ' PAD2=' .. oneline(b.PAD2)
 			.. ' ALT-PAD4=' .. oneline(b['ALT-PAD4'])
@@ -1167,13 +1200,13 @@ end
 -- A frame is clickable here only when it reports a button object type. Nothing
 -- is changed except one LeftButton click on that existing button.
 local function isButton(obj)
-	if obj == nil or not readable(obj) then return false end
+	if not readable(obj) then return false end
 	local okf, fn = pcall(function() return obj.GetObjectType end)
-	if not okf or type(fn) ~= 'function' then return false end
+	if not okf or not readable(fn) or type(fn) ~= 'function' then return false end
 	local ok, t = pcall(fn, obj)
 	if not ok or not readable(t) or type(t) ~= 'string' then return false end
 	local okc, click = pcall(function() return obj.Click end)
-	if not okc or type(click) ~= 'function' then return false end
+	if not okc or not readable(click) or type(click) ~= 'function' then return false end
 	return t == 'Button' or t == 'CheckButton'
 end
 
@@ -1199,7 +1232,7 @@ local function clickLines(arg)
 	end
 	local okc, err = pcall(function() obj:Click('LeftButton') end)
 	if not okc then
-		return { 'CPBugFix: click ' .. name .. ' failed: ' .. tostring(err) }, false, 'click failed'
+		return { 'CPBugFix: click ' .. name .. ' failed: ' .. errorText(err) }, false, 'click failed'
 	end
 	return { 'CPBugFix: called ' .. name .. ':Click(LeftButton) (action not verified)' }, true, nil
 end
@@ -1545,7 +1578,7 @@ local function registerCPVariables()
 		cpRegistered = true
 		return true
 	end
-	recordError('cp-register: ' .. tostring(r))
+	recordError('cp-register: ' .. errorText(r))
 	return false
 end
 
@@ -1555,7 +1588,7 @@ end
 -- The slash source stays silent here because the slash handler's own
 -- returned line is the log entry for that path.
 applyRecordSetting = function(value, source)
-	if type(value) ~= 'boolean' then return false end
+	if not readable(value) or type(value) ~= 'boolean' then return false end
 	if settings.record == value then return true end
 	settings.record = value
 	if source ~= 'slash' then
@@ -1568,7 +1601,7 @@ writeRecordSetting = function(value)
 	if not cpReady or not cpDB then return false end
 	local ok, r = pcall(cpDB, 'Settings/BugFixRecord', value)
 	if not ok then
-		recordError('cp-write: ' .. tostring(r))
+		recordError('cp-write: ' .. errorText(r))
 		return false
 	end
 	return true
@@ -1594,7 +1627,7 @@ local function registerCPCallbacks()
 	end
 	local ok, r = pcall(cpdb[reg], cpdb, 'Settings/BugFixRecord', handler, M)
 	if not ok then
-		recordError('cp-callback: ' .. tostring(r))
+		recordError('cp-callback: ' .. errorText(r))
 		return false
 	end
 	cpCallbacksRegistered = true
@@ -1682,21 +1715,13 @@ end
 
 -- A "secret" (restricted) value cannot be compared; treat it as unknown and
 -- let RegisterEvent itself decide.
-local function Secret(value)
-	local isSecret = rawget(_G, 'issecretvalue')
-	if type(isSecret) ~= 'function' then return false end
-	local ok, secret = pcall(isSecret, value)
-	return ok and secret == true
-end
-
 local function EventValid(event)
 	local ok, api = pcall(function()
 		return C_EventUtils and C_EventUtils.IsEventValid
 	end)
 	if not ok or not api then return true end
 	local ok2, valid = pcall(api, event)
-	if not ok2 or valid == nil then return true end
-	if Secret(valid) then return true end
+	if not ok2 or not readable(valid) then return true end
 	return valid ~= false
 end
 
@@ -1727,7 +1752,7 @@ local function ensureFrame()
 	frame:SetScript('OnEvent', function(f, event, arg1)
 		local ok, err = pcall(handleEvent, f, event, arg1)
 		if not ok then
-			recordError('event ' .. tostring(event) .. ': ' .. tostring(err))
+			recordError('event ' .. tostring(event) .. ': ' .. errorText(err))
 		end
 	end)
 	local elapsed = 0
@@ -1753,13 +1778,13 @@ local function ensureFrame()
 				local d = ensureSession()
 				d.beats = (d.beats or 0) + steps
 				local ok, err = pcall(record, false)
-				if not ok then recordError('heartbeat: ' .. tostring(err)) end
+				if not ok then recordError('heartbeat: ' .. errorText(err)) end
 			end
 		end
 		if elapsed < HOVER_POLL_SECONDS then return end
 		elapsed = 0
 		local ok, err = pcall(snapshotHover, false)
-		if not ok then recordError('hover: ' .. tostring(err)) end
+		if not ok then recordError('hover: ' .. errorText(err)) end
 	end)
 	return frame
 end
@@ -1851,4 +1876,4 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.19'
+M.Version = '0.1.20'
