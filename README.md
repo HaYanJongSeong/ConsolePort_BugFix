@@ -1,5 +1,9 @@
 # ConsolePort_BugFix
 
+0.1.23: 12.1.x 로그인 후 `/cpbugfix quiet on|off`로 Lua 오류창 대체(기본 켬)를 전환한다. `/cpbugfix quiet`는 상태, `bugs`는 최근 5종, `bugs 1`은 첫 항목의 호출 경로를 표시한다. 기록을 끄면 기존 처리기로 복귀한다. 보호 동작 경고는 기록만 한다. 12.2의 SCRIPT_ERROR는 수집 전용이다.
+
+`python scripts/incidents.py --stack`은 General.log와 최신 계정 저장본의 incidents(최근 20종)를 각각 JSON으로 출력한다. 두 출처는 중복될 수 있어 합산하지 않는다. 저장본 시각은 로그아웃·리로드 기준이며 외부 공유 전 개인정보를 지운다.
+
 ConsolePort 애드온 스택용 **읽기 전용 진단 기록기**다. 게임 동작을 바꾸지 않고, 현재
 스냅샷을 `CPBugFixDB.diag`에 기록한다. 필요 없으면 애드온 목록에서 이 애드온을 끄거나,
 ConsolePort 설정의 `진단 기록`(`BugFixRecord`, 기본 켜짐)를 끄면 기록이 멈춘다(설정 끔 상태에서는 마지막

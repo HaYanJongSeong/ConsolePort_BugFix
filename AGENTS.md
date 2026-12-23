@@ -16,7 +16,7 @@ ConsolePort 설정 `BugFixRecord`(0.1.17, 기본 켜짐)를 끈다 — 그 경�
   채팅 명령 핸들러, 오프라인 큐, RPC 브리지를 모두 담는다.
   요청·응답 경로는 `WTF/Account/<계정ID>/SavedVariables/ConsolePort_BugFix.lua`.
 - `tests/bugfix.lua` — 게임 없이 도는 스텁 하네스(명령·큐 검증 포함).
-- `scripts/deploy.sh` — 테스트 → 백업 → 복사 → sha256 검증.
+- `scripts/deploy.sh` — 테스트 → 복사 → sha256 검증(백업 사본 없음 — git 이력이 기록).
 - `docs/design.md` — 필드·시점 결정.
 
 ## 규칙
@@ -24,7 +24,7 @@ ConsolePort 설정 `BugFixRecord`(0.1.17, 기본 켜짐)를 끈다 — 그 경�
 1. 모든 클라이언트 읽기는 `pcall` 로 감싼다. 실패는 `CPBugFixDB.errors` 최근 5개에만
    남기고 스냅샷 값은 `false` 로 둔다.
 2. `issecretvalue`/`canaccessvalue` 로 시크릿 값을 걸러 절대 저장·`tostring` 하지 않는다.
-3. 프레임을 만들거나 수정·훅하지 않는다. 이벤트용 `CPBugFixEvents` 프레임 1개만 허용.
+3. 프레임을 만들거나 수정·훅하지 않는다. 이벤트용 `CPBugFixEvents` 1개만 허용. 오류창 대체 모드에서는 `ScriptErrorsFrame`의 LUA_WARNING 등록 전환만 예외다.
 4. `SetBinding`, `SetCVar`, `SetAttribute`, `RunMacro` 등 쓰기 API를 추가하지 않는다.
 5. 진단은 현재 `diag`와 직전 `previousDiag` 한 개만 유지한다(히스토리 배열 금지).
    `errors`는 5개 상한이다.
@@ -50,7 +50,7 @@ ConsolePort 설정 `BugFixRecord`(0.1.17, 기본 켜짐)를 끈다 — 그 경�
    (기준 `passed=312 failed=0`, 줄어들지 말 것). 게시·설치 검증은 아래 릴리스 절차를 따른다.
 10. 강제 푸시·게임 실행·`/reload`·WTF 편집 금지. ConsolePort 설정은 자기 키
     `BugFixRecord` 하나만 쓴다(0.1.17 `record` 명령·패널 콜백 경로).
-11. 버전을 올릴 때 `.toc` 와 Lua의 두 `M.Version` 대입을 함께 고치고 `CHANGELOG.md`에 적는다.
+11. 버전을 올릴 때 `.toc` 와 Lua의 `M.Version` 대입을 함께 고치고 `CHANGELOG.md`에 적는다.
 
 ## 릴리스마다 확인
 
@@ -67,4 +67,4 @@ ConsolePort 설정 `BugFixRecord`(0.1.17, 기본 켜짐)를 끈다 — 그 경�
 ## 금지
 
 - 게임 동작 변경, 다른 애드온 상태 변경, 파일 기록 이외의 부작용.
-- 진단 목적의 전역 error 핸들러 교체, 훅 설치.
+- 진단용 훅 및 핸들러 교체 금지. 사용자 요청으로 추가한 0.1.22 오류창 대체 모드만 예외: 12.1.x에서 자신의 처리기와 LUA_WARNING 등록만 복원하고 타 처리기를 덮어 복구하지 않는다.

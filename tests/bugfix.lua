@@ -257,7 +257,7 @@ do
 	local T, M = loadMod({ loaded = loaded, versions = versions,
 		bindings = bindings, units = units, hostile = { target = true } })
 
-	check(M ~= nil and M.Version == '0.1.21', 'A: module loaded, version 0.1.17')
+	check(M ~= nil and M.Version == '0.1.23', 'A: module loaded, version 0.1.17')
 	check(#T.frames == 1, 'A: exactly one frame is created')
 	local f = T.frames[1]
 	check(f.events.ADDON_LOADED and f.events.PLAYER_LOGIN
@@ -270,7 +270,7 @@ do
 	check(type(_G.CPBugFixDB.diag) == 'table', 'A: diag table exists')
 	local d = _G.CPBugFixDB.diag
 	check(d.at == 100, 'A: load snapshot has at=100')
-	check(d.version == '0.1.21', 'A: diag.version is 0.1.17')
+	check(d.version == '0.1.23', 'A: diag.version is 0.1.17')
 	check(d.savedAt == 100, 'A: diag.savedAt is the record time')
 	check(type(d.session) == 'string' and #d.session == 10,
 		'A: diag.session is "<time>-<6 chars>"')
@@ -767,7 +767,7 @@ do
 	local out = T.out()
 	check(out:find('CPBugFix state:', 1, true) ~= nil, 'I: state prints one summary line')
 	check(#T.prints == 1, 'I: state is a single line')
-	check(out:find('v=0.1.21', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
+	check(out:find('v=0.1.23', 1, true) ~= nil and out:find('beats=0', 1, true) ~= nil,
 		'I: state shows version and beats')
 	check(out:find('PAD4=CLICK CPEQButton', 1, true) ~= nil
 		and out:find('ALT-PAD4=CLICK CPEQButton', 1, true) ~= nil,
@@ -808,7 +808,7 @@ do
 		'I: cpeq summary carries smart fields')
 
 	T.clearPrints(); T.cmd('')
-	check(T.out():find('CPBugFix: version=0.1.21', 1, true) ~= nil,
+	check(T.out():find('CPBugFix: version=0.1.23', 1, true) ~= nil,
 		'I: no argument keeps the status summary')
 	check(#T.frames == 1, 'I: read-only commands create no extra frames')
 	check(_G.CPBugFixDB.diag.at == 100, 'I: read-only commands do not rewrite the snapshot')
@@ -1087,7 +1087,7 @@ do
 		tocFile:close()
 	end
 	local T, M = loadMod({})
-	check(M ~= nil and M.Version == '0.1.21', 'M: code version is 0.1.17')
+	check(M ~= nil and M.Version == '0.1.23', 'M: code version is 0.1.17')
 	check(_G.CPBugFix ~= nil and _G.CPBugFix.Version == M.Version,
 		'M: _G.CPBugFix.Version exposes the code version')
 	check(tocVer == M.Version,
@@ -1167,7 +1167,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		invalidEvents = { PLAYER_LOGIN = true },
 	})
-	check(M ~= nil and M.Version == '0.1.21',
+	check(M ~= nil and M.Version == '0.1.23',
 		'O1: file scope completed despite a rejected event (version 0.1.17)')
 	local f = T.frames[1]
 	check(f.events.PLAYER_LOGIN == nil,
@@ -1187,7 +1187,7 @@ do
 		loaded = { ConsolePort_BugFix = true },
 		eventThrow = { PLAYER_ENTERING_WORLD = true },
 	})
-	check(M2 ~= nil and M2.Version == '0.1.21',
+	check(M2 ~= nil and M2.Version == '0.1.23',
 		'O2: file scope completed despite a throwing RegisterEvent')
 	local f2 = T2.frames[1]
 	check(f2.events.PLAYER_ENTERING_WORLD == nil,
@@ -1353,7 +1353,7 @@ do
 	check(nextDB.previousDiag == d and nextDB.previousDiag.smart.cpeq.version == '0.7.2',
 		'Q: next load retains the just-saved logout snapshot as its only previous snapshot')
 	check(nextDB.diag ~= d and nextDB.diag.session ~= session
-		and nextDB.diag.version == '0.1.21' and nextDB.diag.savedAt == 105,
+		and nextDB.diag.version == '0.1.23' and nextDB.diag.savedAt == 105,
 		'Q: next load starts a new current snapshot with its own version and session')
 end
 
@@ -1880,5 +1880,31 @@ do
 	check(r.scanned == 512 and r.capped and r.matches == 512 and #r.samples == 2, 'W: scan and sample caps')
 end
 
+do
+ local handler, old = nil, function() end
+ handler = old
+ _G.geterrorhandler = function() return handler end
+ _G.seterrorhandler = function(fn) handler = fn end
+ _G.debugstack = function() return 'Test.lua:9' end
+ local T = loadMod({})
+ T.fire('PLAYER_LOGIN')
+ check(handler ~= old, 'quiet enabled')
+ for i=1,2000 do handler('Demo.lua:42: test') end
+ local q = CPBugFixDB.incidents or {}
+ check(#q == 1 and q[1].count == 2000 and q[1].stack == 'Test.lua:9', 'aggregate')
+ T.cmd('bugs'); check(T.out():find('Demo.lua',1,true) ~= nil, 'manual read')
+ for i=1,50 do handler('err'..i) end
+ check(#q == 20, 'bounded')
+ T.cmd('quiet off'); check(handler == old, 'restore')
+ T.cmd('quiet on'); T.cmd('record off'); check(handler == old, 'record gate restores')
+ T.cmd('record on'); check(handler ~= old, 'resume')
+ local before=q[1]; _G.issecretvalue=function(v) return v=='private' end
+ handler('private'); check(q[1]==before, 'secret skipped')
+ _G.issecretvalue=nil
+ T.scripts.OnEvent(T.frames[1],'ADDON_ACTION_BLOCKED','Demo','Cast')
+ check(q[1].msg=='Demo: Cast','blocked provenance')
+ local other=function() end; handler=other; T.cmd('quiet off'); check(handler==other,'respect other handler')
+ _G.geterrorhandler, _G.seterrorhandler = nil,nil
+end
 realPrint(('RESULT passed=%d failed=%d'):format(passed, failed))
 if failed > 0 then os.exit(1) end

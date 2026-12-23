@@ -35,7 +35,7 @@ local ADDON_NAME_ARG, ADDON_ENV_ARG = ...
 
 local M = {}
 _G.CPBugFix = M
-M.Version = '0.1.21'
+M.Version = '0.1.23'
 
 -- 0.1.7: events the registration guard had to skip. Counted by
 -- RegisterEventSafe() (declared next to ensureFrame() below) and reported as
@@ -1509,20 +1509,15 @@ local function queueRun()
 	for i = 1, n do
 		local raw = q[i]
 		local rest, err = parseRequest(raw)
+		local cmd = rest and (rest:match('^%s*(%S*)') or ''):lower()
 		local lines, okRun, reason
-		if not rest then
-			okRun, reason = false, err or 'not a /cpbugfix command'
-			lines = { 'CPBugFix queue: rejected ' .. tostring(raw) .. ' (' .. reason .. ')' }
+		if cmd and QUEUE_CMDS[cmd] then
+			local r = dispatch(rest)
+			okRun, reason, lines = r.ok, r.reason, r.lines
 		else
-			local cmd = rest:match('^%s*(%S*)') or ''
-			cmd = cmd:lower()
-			if not QUEUE_CMDS[cmd] then
-				okRun, reason = false, 'command not allowed: ' .. cmd
-				lines = { 'CPBugFix queue: rejected ' .. tostring(raw) .. ' (' .. reason .. ')' }
-			else
-				local r = dispatch(rest)
-				okRun, reason, lines = r.ok, r.reason, r.lines
-			end
+			okRun = false
+			reason = cmd and ('command not allowed: ' .. cmd) or err or 'not a /cpbugfix command'
+			lines = { 'CPBugFix queue: rejected ' .. tostring(raw) .. ' (' .. reason .. ')' }
 		end
 		emit(lines)
 		local log = db.queueLog
@@ -1556,11 +1551,10 @@ end
 -- Build at most MAX_RPC_LINES output lines from a handler's lines plus an
 -- optional reason. Shared by the RPC runner and the offline test harness.
 local function collectLines(src, reason)
-	local all = {}
-	for j = 1, #(src or {}) do all[#all + 1] = tostring(src[j]) end
-	if reason then all[#all + 1] = 'CPBugFix rpc: ' .. tostring(reason) end
 	local lines = {}
-	for j = 1, math.min(#all, MAX_RPC_LINES) do lines[j] = all[j] end
+	local n = math.min(src and #src or 0, MAX_RPC_LINES)
+	for j = 1, n do lines[j] = tostring(src[j]) end
+	if reason and n < MAX_RPC_LINES then lines[n + 1] = 'CPBugFix rpc: ' .. tostring(reason) end
 	return lines
 end
 
@@ -1708,10 +1702,91 @@ end
 -- no-op, which also dedupes the callback echo of a slash write-through.
 -- The slash source stays silent here because the slash handler's own
 -- returned line is the log entry for that path.
+-- 오류창 대체 모드. 진단 스냅샷과 별도로 최근 20종만 보관한다.
+local quiet = {active=false}
+local function cleanText(s, limit)
+ if not readable(s) or type(s) ~= 'string' then return '' end
+ return (s:sub(1,limit):gsub('[%c|]', ' '))
+end
+local function incident(kind, msg, stack)
+ if not adopted or not recordEnabled() then return end
+ msg = cleanText(msg, 640)
+ if msg == '' then return end
+ local q = db.incidents
+ if type(q) ~= 'table' then q = {}; db.incidents = q end
+ local stamp = now() or 0
+ local session = db.diag and db.diag.session or 'login'
+ for i,r in ipairs(q) do
+  if r.msg == msg and r.kind == kind and r.session == session then
+   r.count, r.last = r.count+1, stamp
+   if i > 1 then table.remove(q,i); table.insert(q,1,r) end
+   return
+  end
+ end
+ if type(stack)=='nil' and type(debugstack)=='function' then
+  local ok,s = pcall(debugstack, 3, 14, 3)
+  if ok then stack = s end
+ end
+ table.insert(q,1,{kind=kind,msg=msg,stack=cleanText(stack,1800),session=session,
+  first=stamp,last=stamp,count=1})
+ while #q>20 do table.remove(q) end
+end
+local function popupHandler(msg)
+ if quiet.busy then return end
+ quiet.busy=true
+ local ok=pcall(incident,'Lua',msg)
+ quiet.busy=false
+ if not ok and quiet.old then pcall(quiet.old,msg) end
+end
+function quiet.sync()
+ if not quiet.ready or C_ScriptErrors or not geterrorhandler or not seterrorhandler then return end
+ local current=geterrorhandler()
+ if db.quiet~=false and recordEnabled() then
+  if not quiet.active and current~=popupHandler and type(current)=='function' then
+   quiet.old=current
+   seterrorhandler(popupHandler)
+  end
+ elseif current==popupHandler and quiet.old then
+  seterrorhandler(quiet.old)
+ end
+ quiet.active=geterrorhandler()==popupHandler
+ local ui=ScriptErrorsFrame
+ if ui and ui.IsEventRegistered then
+  if quiet.active and ui:IsEventRegistered('LUA_WARNING') then
+   ui:UnregisterEvent('LUA_WARNING'); quiet.warning=true
+  elseif not quiet.active and quiet.warning then
+   ui:RegisterEvent('LUA_WARNING'); quiet.warning=nil
+  end
+ end
+end
+function quiet.command(text)
+ local arg = text:match('^%s*quiet%s*(%a*)%s*$')
+ if arg then
+  if arg=='on' or arg=='off' then db.quiet=arg=='on' end
+  pcall(quiet.sync)
+  say(quiet.active and '오류창 차단 중' or '오류창 차단 꺼짐')
+  return true
+ end
+ local num=text:match('^%s*bugs%s*(%d*)%s*$')
+ if not num then return false end
+ local q=db.incidents or {}
+ local n=tonumber(num)
+ if n and q[n] then
+  local r=q[n]; say(cleanText(r.msg,640)); say(cleanText(r.stack,1800))
+ elseif n or #q==0 then say('해당 오류 기록 없음')
+ else
+  for i=1,math.min(#q,5) do
+   local r=q[i]; say(('%d. [%s ×%d] %s'):format(i,r.kind,r.count,cleanText(r.msg,180)))
+  end
+ end
+ return true
+end
+
 applyRecordSetting = function(value, source)
 	if not readable(value) or type(value) ~= 'boolean' then return false end
 	if settings.record == value then return true end
 	settings.record = value
+	pcall(quiet.sync)
 	if source ~= 'slash' then
 		say('CPBugFix: record=' .. tostring(value) .. ' source=' .. tostring(source))
 	end
@@ -1778,7 +1853,13 @@ end
 local frame
 local firstWorld = true
 
-local function handleEvent(_, event, arg1)
+local function handleEvent(event, arg1, arg2, arg3)
+ if event=='PLAYER_LOGIN' then quiet.ready=true end
+ if event=='SCRIPT_ERROR' then return incident('Lua',arg2,arg3) end
+ if event=='LUA_WARNING' then return incident(event,arg1) end
+ if event=='ADDON_ACTION_BLOCKED' or event=='ADDON_ACTION_FORBIDDEN' then
+  return incident(event,cleanText(arg1,100)..': '..cleanText(arg2,180))
+ end
 	if event == 'ADDON_LOADED' then
 		if arg1 == 'ConsolePort_BugFix' then
 			-- By now the client has loaded CPBugFixDB from disk: adopt those
@@ -1811,7 +1892,7 @@ local function handleEvent(_, event, arg1)
 	if not bootstrapped then return end
 	if event == 'PLAYER_LOGIN' or event == 'PLAYER_LOGOUT' then
 		-- Update memory only; the client owns SavedVariables serialization.
-		if event == 'PLAYER_LOGIN' then initCPIntegration('player-login') end
+		if event == 'PLAYER_LOGIN' then initCPIntegration('player-login'); pcall(quiet.sync) end
 		record(true, event)
 		return
 	end
@@ -1870,8 +1951,13 @@ local function ensureFrame()
 	RegisterEventSafe(frame, 'PLAYER_LOGIN')
 	RegisterEventSafe(frame, 'PLAYER_LOGOUT')
 	RegisterEventSafe(frame, 'PLAYER_ENTERING_WORLD')
-	frame:SetScript('OnEvent', function(f, event, arg1)
-		local ok, err = pcall(handleEvent, f, event, arg1)
+	if C_ScriptErrors or geterrorhandler then
+  RegisterEventSafe(frame, C_ScriptErrors and 'SCRIPT_ERROR' or 'LUA_WARNING')
+  RegisterEventSafe(frame, 'ADDON_ACTION_BLOCKED')
+  RegisterEventSafe(frame, 'ADDON_ACTION_FORBIDDEN')
+ end
+	frame:SetScript('OnEvent', function(_, event, ...)
+		local ok, err = pcall(handleEvent, event, ...)
 		if not ok then
 			recordError('event ' .. tostring(event) .. ': ' .. errorText(err))
 		end
@@ -1970,6 +2056,7 @@ if type(rawget(_G, 'SlashCmdList')) == 'table' then
 	_G.SLASH_CPBUGFIX1 = '/cpbugfix'
 	_G.SlashCmdList['CPBUGFIX'] = function(msg)
 		local text = tostring(msg or ''):lower()
+		if quiet.command(text) then return end
 		if text:match('^%s*fixb%s*$') then
 			say('CPBugFix fixb: ' .. fixb())
 		else
@@ -1997,4 +2084,3 @@ M.SnapshotSmart = function() snapshotSmart() end
 M.Record = function(force) return record(force) end
 M.GetDB = function() return db end
 M.GetDiag = function() return db.diag end
-M.Version = '0.1.21'
